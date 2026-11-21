@@ -150,6 +150,34 @@ def _read_equipped_appearance(records, gadget: Gadget):
     appearance = registry._record(records, gadget.appearance_uid, registry.APPEARANCE_TYPE)
     return item, count, appearance
 
+def _read_weapon_appearance(records, weapon_uid: int, item, count: int, appearance):
+    """Follow the equipped item's skin and finish to its weapon appearance"""
+    if appearance.data[29:34] != bytes.fromhex("74251f0500") or any(registry._u64(appearance.data, offset) for offset in (34, 42, 50, 58)):
+        raise ValueError("Weapon gadget equipment appearance changed")
+
+    skin_offset = 8 + count * 8 + 32 + 37
+    if item.data[skin_offset:skin_offset + 4] != registry.SLOT_TAG or registry._unpack("<B", item.data, skin_offset + 12)[0] != 1:
+        raise ValueError("Weapon gadget skin slot changed")
+
+    skin_uid = registry._u64(item.data, skin_offset + 4)
+    skin = registry._record(records, skin_uid, 0x31330C03)
+    if len(skin.data) != 130 or registry._u32(skin.data, 4) != 0:
+        raise ValueError("Weapon gadget skin relationship changed")
+
+    finish_uid = registry._u64(skin.data, 113)
+    finish = registry._record(records, finish_uid, 0x7FF0E4DF)
+    finish_count = registry._u32(finish.data, 4)
+    reference_bytes = finish_count * 8
+    if finish_count not in (0, 1) or len(finish.data) != 114 + reference_bytes or registry._u64(finish.data, 97 + reference_bytes) != weapon_uid:
+        raise ValueError("Weapon gadget finish relationship changed")
+
+    weapon = registry._record(records, weapon_uid, 0x1C5C0E2D)
+    if registry._u32(weapon.data, 4) != 1:
+        raise ValueError("Weapon gadget appearance layout changed")
+
+    appearance_uid = registry._u64(weapon.data, 8)
+    return registry._record(records, appearance_uid, registry.APPEARANCE_TYPE)
+
 def validate_gadget(game, gadget):
     """Reject mappings that no longer match the installed equipment records."""
     if get_gadet(gadget.uid) != gadget:
@@ -170,28 +198,7 @@ def validate_gadget(game, gadget):
         appearance = registry._record(records, 0x5B38C96BB6, registry.APPEARANCE_TYPE)
 
     if gadget.weapon_uid is not None:
-        # These equipment appearances select gameplay entites not meshes.
-        if appearance.data[29:34] != bytes.fromhex("74251f0500") or any(registry._u64(appearance.data, n) for n in (34, 42, 50, 58)):
-            raise ValueError("Weapon gadget equipment appearance changed")
-
-        skin_offset = 8 + count * 8 + 32 + 37
-        if item.data[skin_offset:skin_offset + 4] != registry.SLOT_TAG or registry._unpack("<B", item.data, skin_offset + 12)[0] != 1:
-            raise ValueError("Weapon gadget skin slot changed")
-
-        skin = registry._record(records, registry._u64(item.data, skin_offset + 4), 0x31330C03)
-        if len(skin.data) != 130 or registry._u32(skin.data, 4) != 0:
-            raise ValueError("Weapon gadget skin relationship changed")
-
-        finish = registry._record(records, registry._u64(skin.data, 113), 0x7FF0E4DF)
-        finish_count = registry._u32(finish.data, 4)
-        if finish_count not in (0, 1) or len(finish.data) != 114 + finish_count * 8 or registry._u64(finish.data, 97 + finish_count * 8) != gadget.weapon_uid:
-            raise ValueError("Weapon gadget finish relationship changed")
-
-        weapon = registry._record(records, gadget.weapon_uid, 0x1C5C0E2D)
-        if registry._u32(weapon.data, 4) != 1:
-            raise ValueError("Weapon gadget appearance layout changed")
-
-        appearance = registry._record(records, registry._u64(weapon.data, 8), registry.APPEARANCE_TYPE)
+        appearance = _read_weapon_appearance(records, gadget.weapon_uid, item, count, appearance)
         valid_layouts = (bytes.fromhex("74251f0500"), bytes.fromhex("74251f0501"))
     elif (gadget.operator_uid, gadget.item_uid, gadget.appearance_uid) in {
         (0x00000037802D16A7, 0x000000548AE78929, 0x00000054206C58AC),
