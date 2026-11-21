@@ -663,7 +663,7 @@ def _apply_gadget_surface(material: dict, model_uid: int, slot: MaterialTextures
     key = (model_uid, slot.material_uid, slot.shader_uid)
     if model_uid == 0x532A0CC9AF:
         note = (
-            "Kona Static static approximation. The Runtime healing "
+            "Kona Station static approximation. The Runtime healing "
             "cross projection is hidden. Live projection and "
             "animation is not reproduced."
         )
@@ -699,6 +699,7 @@ def _apply_gadget_optics(material: dict, model_uid: int, slot: MaterialTextures)
         note = "Source sight definitions unavailable. Neutral thin-glass lens approximation."
         material["name"] += "_Approx_Sight"
         extras = material.setdefault("extras", {})
+        extras["siegeMaterialApproximation"] = note
         if slot.material_uid == 0x36D604A6:
             extras["siegeOpticalApproximation"] = note
 

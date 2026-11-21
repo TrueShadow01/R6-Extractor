@@ -125,40 +125,38 @@ def get_gadet(uid):
             return gadget
     raise ValueError(f"Unsupported gadget model {uid:016X}")
 
-def validate_gadget(game, gadget):
-    """Reject mappings that no longer match the installed equipment records."""
-    if get_gadet(gadget.uid) != gadget:
-        raise ValueError("Gadget selection does not match the supported catalogue")
+_GADGET_RECORD_TYPES = (
+    0x963A496D, 0x31330C03, 0x7FF0E4DF, 0x1C5C0E2D,
+    0xB75B4226, 0x116951D7, 0x39FF90CE, 0x52F685F5,
+)
 
-    records = registry._read_records(Path(game) / "datapc64.forge", extra_types=(
-            0x963A496D,
-            0x31330C03,
-            0x7FF0E4DF,
-            0x1C5C0E2D,
-            0xB75B4226,
-            0x116951D7,
-            0x39FF90CE,
-            0x52F685F5,
-        ),
-    )
+def _read_equipped_appearance(records, gadget: Gadget):
     operator = registry._record(records, gadget.operator_uid, registry.OPERATOR_TYPE)
     dependency_count = registry._u32(operator.data, 4)
     if dependency_count > 4096:
         raise ValueError("Unsupported operator dependency count")
 
-    offset = 8 + dependency_count * 8 + 32 + gadget.equipment_slot * 37
-    if operator.data[offset:offset + 4] != registry.SLOT_TAG or registry._unpack("<B", operator.data, offset + 12)[0] != gadget.equipment_slot or registry._u64(operator.data, offset + 4) != gadget.item_uid:
+    slot_offset = 8 + dependency_count * 8 + 32 + gadget.equipment_slot * 37
+    if operator.data[slot_offset:slot_offset + 4] != registry.SLOT_TAG or registry._unpack("<B", operator.data, slot_offset + 12)[0] != gadget.equipment_slot or registry._u64(operator.data, slot_offset + 4) != gadget.item_uid:
         raise ValueError("Gadget equipment changed. This mapping needs rechecking")
 
     item = registry._record(records, gadget.item_uid, gadget.item_type)
     count = registry._u32(item.data, 4)
     if gadget.item_type == 0x1C5C0E2D and count != 1:
         raise ValueError("Primary weapon appearance relationship changed")
-
     if not 1 <= count <= 4096 or registry._u64(item.data, 8) != gadget.appearance_uid:
         raise ValueError("Gadget appearance changed. This mapping needs rechecking")
 
     appearance = registry._record(records, gadget.appearance_uid, registry.APPEARANCE_TYPE)
+    return item, count, appearance
+
+def validate_gadget(game, gadget):
+    """Reject mappings that no longer match the installed equipment records."""
+    if get_gadet(gadget.uid) != gadget:
+        raise ValueError("Gadget selection does not match the supported catalogue")
+
+    records = registry._read_records(Path(game) / "datapc64.forge", extra_types=_GADGET_RECORD_TYPES)
+    item, count, appearance = _read_equipped_appearance(records, gadget)
 
     if gadget.uid == 0x96ED81E97:
         if appearance.data[29:34] != bytes.fromhex("74251f0500") or tuple(registry._u64(appearance.data, n) for n in (34, 42, 50, 58)) != (0, 0x96ED81F00, 0, 0):
