@@ -170,7 +170,7 @@ ENVIRONMENT_GROUPS = {
         PLANTED_DEFUSER, OPEN_DEFUSER, WALL_REINFORCEMENT, HATCH_REINFORCEMENT,
         FIRE_EXTINGUISHER, GAS_PIPE, OBSERVATION_PHONE, BREACH_ACTIVATOR
     ),
-    "Attackger gadgets": (
+    "Attacker gadgets": (
         equipment("Hard breach charge", 0x43C4DB4CCF, 0x3F547D17BF, 0x43C4DB4CCA, PLAYGO),
         equipment("Soft breach charge", 0x539850B81, 0x24F9498260, 0x61EB5BA9, PLAYGO),
         equipment("Claymore", 0x8C1A46EF8, 0x356FD1B2B4, 0x8C1A46EF5, SET01),

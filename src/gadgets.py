@@ -178,6 +178,73 @@ def _read_weapon_appearance(records, weapon_uid: int, item, count: int, appearan
     appearance_uid = registry._u64(weapon.data, 8)
     return registry._record(records, appearance_uid, registry.APPEARANCE_TYPE)
 
+@dataclass(frozen=True)
+class _ProjectileSource:
+    equipped_model_uid: int
+    item_uid: int
+    item_type: int
+    dependency_count: int
+    appearance_uid: int
+    layout: int | None # None selectes the compact world-item layout
+
+_PROJECTILE_SOURCES = {
+    0x106FD48B3: _ProjectileSource(0x9B2CAEFC, 0x441DE0A334, 0x39FF90CE, 1, 0x441DE0A32C, 0),
+    0x61F5F3362B: _ProjectileSource(0x60C4EE7E3B, 0x61F5F3362F, 0x39FF90CE, 1, 0x61F5F3362A, 0),
+    0x1A736DC79: _ProjectileSource(0x9B2CAF2C, 0x56EFA1431D, 0x39FF90CE, 1, 0x1A736DC7C, None),
+    0x650A6148DE: _ProjectileSource(0x64D62E744E, 0x655B61C856, 0x39FF90CE, 1, 0x655B61C85F, None),
+    0xAF48BFE3D: _ProjectileSource(0x54C4E8C88B, 0x53E7D38DF9, 0x39FF90CE, 1, 0x53E7D39A89, None),
+    0x3B6B1B84DD: _ProjectileSource(0x3B6B1B8499, 0x5A6B9CE245, 0x39FF90CE, 1, 0x5A6B9CE24A, None),
+    0x40705E87F8: _ProjectileSource(0x40705E87F6, 0x5B38C9928C, 0x52F685F5, 2, 0x5B38C99290, 0),
+    0x27EFAE1DD9: _ProjectileSource(0x27EFAE16B8, 0x5C50FB7BA8, 0x39FF90CE, 1, 0x5C50FB7B9A, None),
+    0x6175F5EF50: _ProjectileSource(0x6047CFE767, 0x6175F5EF33, 0x39FF90CE, 1, 0x6175F5EF3F, None),
+    0x6175F5EF52: _ProjectileSource(0x6047CFE767, 0x6175F5EF2E, 0x39FF90CE, 1, 0x6175F5EF3A, None),
+    0x106FD4831: _ProjectileSource(0x9B2CAF2E, 0x5B38C8BCB2, 0xB75B4226, 2, 0x5B38C8BCBD, 0),
+    0x233A0B4871: _ProjectileSource(0x2FF67F5827, 0x5B38C91AA3, 0xB75B4226, 2, 0x5B38C91AA5, 0),
+    0x2FF67F4533: _ProjectileSource(0x2FF67F5827, 0x5B38C921AF, 0xB75B4226, 2, 0x5B38C921AE, 0),
+    0x38F88B7544: _ProjectileSource(0x38A4AB07DC, 0x5B38C98A56, 0xB75B4226, 2, 0x5B38C98A57, 0),
+    0xDEAEB76B3: _ProjectileSource(0xE7E584CB5, 0x4897532D76, 0xB75B4226, 2, 0xE7E584333, 0),
+    0x8433CF697: _ProjectileSource(0xE7E584CB5, 0x5B52EDB0E7, 0xB75B4226, 2, 0x5B52EDB0E7, 1),
+    0x69837CC04E: _ProjectileSource(0x67B7BE27EC, 0x69837CC00E, 0x116951D7, 1, 0x69837CC03D, 0),
+}
+
+def _appearance_models(appearance):
+    return tuple(registry._u64(appearance.data, offset) for offset in (34, 42, 50, 58))
+
+def _validate_equipment_link(records, model_uid: int, appearance, source: _ProjectileSource) -> None:
+    if model_uid == 0xAF48BFE3D and registry._u64(appearance.data, 142) != source.item_uid:
+        raise ValueError("Lion drone world-item reference changed")
+
+    if model_uid == 0x1A736DC79 and registry._u64(appearance.data, 134) != source.item_uid:
+        raise ValueError("Kapkan placement drill reference changed")
+
+    if model_uid in (0x106FD48B3, 0x61F5F3362B):
+        if registry._u64(appearance.data, 134) != source.item_uid:
+            raise ValueError("Equipment activator reference changed")
+
+        if model_uid == 0x106FD48B3:
+            breach = registry._record(records, 0x24F9498281, registry.APPEARANCE_TYPE)
+            if registry._u64(breach.data, 134) != source.item_uid:
+                raise ValueError("Breach charge no longer shares Thermite's activator")
+
+def _validate_projectile_model(records, model_uid: int, source: _ProjectileSource) -> None:
+    item = registry._record(records, source.item_uid, source.item_type)
+    if registry._u32(item.data, 4) != source.dependency_count or registry._u64(item.data, 8) != source.appearance_uid:
+        raise ValueError("Projectile appearance changed. This mapping needs rechecking")
+
+    appearance = registry._record(records, source.appearance_uid, registry.APPEARANCE_TYPE)
+    if source.layout is None:
+        valid_model = (
+            len(appearance.data) == 55
+            and appearance.data[29:34] == bytes.fromhex("27742fd501")
+            and registry._u64(appearance.data, 34) == model_uid
+        )
+    else:
+        layout_tag = bytes.fromhex("74251f05") + bytes((source.layout,))
+        valid_model = appearance.data[29:34] == layout_tag and model_uid in _appearance_models(appearance)
+
+    if not valid_model:
+        raise ValueError("Projectile or world-item model changed. This mapping needs rechecking")
+ 
 def validate_gadget(game, gadget):
     """Reject mappings that no longer match the installed equipment records."""
     if get_gadet(gadget.uid) != gadget:
@@ -210,70 +277,13 @@ def validate_gadget(game, gadget):
     else:
         valid_layouts = (bytes.fromhex("74251f0500"),)
 
-    projectile_source = {
-        # None selects the compact world-item appearance layout.
-        0x106FD48B3: (0x9B2CAEFC, 0x441DE0A334, 0x39FF90CE, 1, 0x441DE0A32C, 0),
-        0x61F5F3362B: (0x60C4EE7E3B, 0x61F5F3362F, 0x39FF90CE, 1, 0x61F5F3362A, 0),
-        0x1A736DC79: (0x9B2CAF2C, 0x56EFA1431D, 0x39FF90CE, 1, 0x1A736DC7C, None),
-        0x650A6148DE: (0x64D62E744E, 0x655B61C856, 0x39FF90CE, 1, 0x655B61C85F, None),
-        0xAF48BFE3D: (0x54C4E8C88B, 0x53E7D38DF9, 0x39FF90CE, 1, 0x53E7D39A89, None),
-        0x3B6B1B84DD: (0x3B6B1B8499, 0x5A6B9CE245, 0x39FF90CE, 1, 0x5A6B9CE24A, None),
-        0x40705E87F8: (0x40705E87F6, 0x5B38C9928C, 0x52F685F5, 2, 0x5B38C99290, 0),
-        0x27EFAE1DD9: (0x27EFAE16B8, 0x5C50FB7BA8, 0x39FF90CE, 1, 0x5C50FB7B9A, None),
-        0x6175F5EF50: (0x6047CFE767, 0x6175F5EF33, 0x39FF90CE, 1, 0x6175F5EF3F, None),
-        0x6175F5EF52: (0x6047CFE767, 0x6175F5EF2E, 0x39FF90CE, 1, 0x6175F5EF3A, None),
+    source = _PROJECTILE_SOURCES.get(gadget.uid)
+    if source is not None:
+        _validate_equipment_link(records, gadget.uid, appearance, source)
 
-        # launcher, projectile item, item type, dependency count, appearance, layout
-        0x106FD4831: (0x9B2CAF2E, 0x5B38C8BCB2, 0xB75B4226, 2, 0x5B38C8BCBD, 0),
-        0x233A0B4871: (0x2FF67F5827, 0x5B38C91AA3, 0xB75B4226, 2, 0x5B38C91AA5, 0),
-        0x2FF67F4533: (0x2FF67F5827, 0x5B38C921AF, 0xB75B4226, 2, 0x5B38C921AE, 0),
-        0x38F88B7544: (0x38A4AB07DC, 0x5B38C98A56, 0xB75B4226, 2, 0x5B38C98A57, 0),
-        0xDEAEB76B3: (0xE7E584CB5, 0x4897532D76, 0xB75B4226, 2, 0xE7E584333, 0),
-        0x8433CF697: (0xE7E584CB5, 0x5B52EDB0E7, 0xB75B4226, 2, 0xE7E584311, 1),
-        0x69837CC04E: (0x67B7BE27EC, 0x69837CC00E, 0x116951D7, 1, 0x69837CC03D, 0),
-    }.get(gadget.uid)
-
-    if gadget.uid == 0xAF48BFE3D and registry._u64(appearance.data, 142) != 0x53E7D38DF9:
-        raise ValueError("Lion drone world-item reference changed")
-
-    if gadget.uid == 0x1A736DC79 and registry._u64(appearance.data, 134) != projectile_source[1]:
-        raise ValueError("Kapkan placement drill reference changed")
-
-    if gadget.uid in (0x106FD48B3, 0x61F5F3362B):
-        activator_uid = projectile_source[1]
-        if registry._u64(appearance.data, 134) != activator_uid:
-            raise ValueError("Equipment activator reference changed")
-
-        if gadget.uid == 0x106FD48B3:
-            breach = registry._record(records, 0x24F9498281, registry.APPEARANCE_TYPE)
-            if registry._u64(breach.data, 134) != activator_uid:
-                raise ValueError("Breach charge no longer shares Thermite's activator")
-
-    expected_model = projectile_source[0] if projectile_source else gadget.uid
-    if appearance.data[29:34] not in valid_layouts or expected_model not in tuple(
-        registry._u64(appearance.data, n) for n in (34, 42, 50, 58)
-    ):
+    expected_model = source.equipped_model_uid if source is not None else gadget.uid
+    if appearance.data[29:34] not in valid_layouts or expected_model not in _appearance_models(appearance):
         raise ValueError("Gadget model changed. This mapping needs rechecking")
 
-    if projectile_source is not None:
-        _, projectile_uid, projectile_type, expected_count, appearance_uid, layout = projectile_source
-        projectile = registry._record(records, projectile_uid, projectile_type)
-        if registry._u32(projectile.data, 4) != expected_count or registry._u64(projectile.data, 8) != appearance_uid:
-            raise ValueError("Projectile appearance changed. This mapping needs rechecking")
-
-        appearance = registry._record(records, appearance_uid, registry.APPEARANCE_TYPE)
-        if layout is None:
-            valid_model = (
-                len(appearance.data) == 55
-                and appearance.data[29:34] == bytes.fromhex("27742fd501")
-                and registry._u64(appearance.data, 34) == gadget.uid
-            )
-        else:
-            valid_model = (
-                appearance.data[29:34] == bytes.fromhex("74251f05") + bytes((layout,))
-                and gadget.uid in tuple(
-                    registry._u64(appearance.data, n) for n in (34, 42, 50, 58)
-                )
-            )
-        if not valid_model:
-            raise ValueError("Projectile or world-item model changed. This mapping needs rechecking")
+    if source is not None:
+        _validate_projectile_model(records, gadget.uid, source)
