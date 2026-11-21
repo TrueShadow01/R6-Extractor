@@ -25,10 +25,9 @@ class EnvironmentAsset:
         return self.uid if self.geometry_uid is None else self.geometry_uid
 
     def source(self, game, database):
-        from src.model import load_asset_payload, read_mesh_bindings
+        from src.model import load_asset_payload
 
         game = Path(game).resolve()
-
         for filename, owner_uid in self.owners:
             archive = game / filename
             if not archive.is_file() or not archive.with_suffix(".depgraphbin").is_file():
@@ -38,12 +37,20 @@ class EnvironmentAsset:
             if record is None or record.archive.resolve() != archive:
                 continue
 
-            payload = load_asset_payload(record)
-            header = parse_file_metadata(payload)
-            if header.uid == owner_uid and header.file_type == self.owner_type and all(marker in payload for marker in self.markers) and set(self.mesh_uids).issubset(read_mesh_bindings(payload)):
+            if self._matches_owner_payload(load_asset_payload(record), owner_uid):
                 return record
+        raise ValueError(f"No verified source for {self.name}. Update the asset index for this game folder")
 
-        raise ValueError(f"No verified source for {self.name}. Update the asset index for this game folder.")
+    def _matches_owner_payload(self, payload: bytes, owner_uid: int) -> bool:
+        from src.model import read_mesh_bindings
+
+        header = parse_file_metadata(payload)
+        if header.uid != owner_uid or header.file_type != self.owner_type:
+            return False
+        if not all(marker in payload for marker in self.markers):
+            return False
+
+        return set(self.mesh_uids).issubset(read_mesh_bindings(payload))
 
 CCTV = EnvironmentAsset(
     uid=0x539851156,
