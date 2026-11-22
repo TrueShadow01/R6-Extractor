@@ -1386,6 +1386,37 @@ def _apply_gadget_world_pose(bindings, graph, local, align):
         for uid, binding in bindings.items()
     }
 
+def _gadget_root_alignment(bindings, root, source_root, pose: _GadgetPose):
+    root_matrices = [
+        matrix
+        for binding in bindings.values()
+        for bone, matrix in zip(binding.bone_ids, _default_joint_node_matrices(binding))
+        if bone == root
+    ]
+
+    if not root_matrices and pose.allow_source_root:
+        root_matrices.append(source_root)
+    if not root_matrices:
+        raise ValueError("Missing or conflicting gadget root bind pose")
+
+    bind_root = root_matrices[0]
+    for matrix in root_matrices[1:]:
+        if any(abs(a - b) > 0.0001 for a, b in zip(bind_root, matrix)):
+            raise ValueError("Missing or conflicting gadget root bind pose")
+
+    alignment = _gltf_multiply(bind_root, invert_gltf_matrix(source_root))
+    if not pose.display_upright:
+        return alignment
+
+    # doorway panels are displayed upright in place of runtime placement
+    upright = (
+        1.0, 0.0, 0.0, 0.0,
+        0.0, 0.0, 1.0, 0.0,
+        0.0, -1.0, 0.0, 0.0,
+        0.0, 0.0, 0.0, 1.0,
+    )
+    return _gltf_multiply(upright, alignment)
+
 def resolve_gadget_state_bindings(model_uid, payload, bindings):
     """Apply the selected animation endpoint to the gadget's mesh bindings"""
     pose = _GADGET_POSES.get(model_uid)
@@ -1418,26 +1449,7 @@ def resolve_gadget_state_bindings(model_uid, payload, bindings):
 
     local = _gadget_local_pose(graph, source, channels)
 
-    root_matrices = [
-        matrix for binding in bindings.values()
-        for bone, matrix in zip(binding.bone_ids, _default_joint_node_matrices(binding))
-        if bone == root
-    ]
-    if pose.allow_source_root and not root_matrices:
-        root_matrices = [source[root]]
-    if not root_matrices or any(any(abs(a - b) > 0.0001 for a, b in zip(root_matrices[0], matrix)) for matrix in root_matrices):
-        raise ValueError("Missing or conflicting gadget root bind pose")
-
-    align = _gltf_multiply(root_matrices[0], invert_gltf_matrix(source[root]))
-    if pose.display_upright:
-        # Display doorway panels upright. Gameplay placement is supplied at runtime
-        upright = (
-            1.0, 0.0, 0.0, 0.0,
-            0.0, 0.0, 1.0, 0.0,
-            0.0, -1.0, 0.0, 0.0,
-            0.0, 0.0, 0.0, 1.0,
-        )
-        align = _gltf_multiply(upright, align)
+    align = _gadget_root_alignment(bindings, root, source[root], pose)
 
     return _apply_gadget_world_pose(bindings, graph, local, align)
 
