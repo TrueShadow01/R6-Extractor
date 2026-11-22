@@ -1311,6 +1311,36 @@ _GADGET_POSES = {
     0x6175F5EF52: _GadgetPose(0x6191BB24AF, (0x6146089EDC,), display_upright=True), # Rauora, double
 }
 
+def _read_gadget_bone_matrix(payload: bytes, bone: int, *, is_root: bool) -> tuple[float, ...]:
+    signature = struct.pack("<II", 0x71EDFDE3, bone)
+    kind = 3 if is_root else 2
+    match = None
+    offset = payload.find(signature)
+    while offset >= 0:
+        if offset + 8 < len(payload) and payload[offset + 8] == kind:
+            if match is not None:
+                raise ValueError("Missing or ambiguous gadget state bone")
+            match = offset
+        offset = payload.find(signature, offset + 1)
+
+    if match is None:
+        raise ValueError("Missing or ambiguous gadget state bone")
+
+    pose_offset = match + (22 if is_root else 30)
+    if pose_offset + 64 > len(payload):
+        raise ValueError("Gadget state bone layout changed")
+
+    tag, reserved, pose_type = struct.unpack_from("<III", payload, pose_offset - 12)
+    if (tag & 0xFFFF0000) != 0xFBF80000 or reserved != 0 or pose_type != 0x8D37C90B:
+        raise ValueError("Unsupported gadget state bone pose")
+
+    values = struct.unpack_from("<16f", payload, pose_offset)
+    rotation = values[4:8]
+    if not all(math.isfinite(value) for value in values) or abs(sum(q * q for q in rotation) -  1.0) > 0.001:
+        raise ValueError("Invalid gadget state bone pose")
+
+    return _pose_to_gltf_matrix(BoneTransform(bone, values[:3], rotation))
+
 def resolve_gadget_state_bindings(model_uid, payload, bindings):
     """Apply the selected animation endpoint to the gadget's mesh bindings"""
     pose = _GADGET_POSES.get(model_uid)
@@ -1336,31 +1366,10 @@ def resolve_gadget_state_bindings(model_uid, payload, bindings):
         raise ValueError("Gadget animation skeleton changed")
     root = roots[0]
 
-    source = {}
-    for bone, parent in graph.items():
-        signature = struct.pack("<II", 0x71EDFDE3, bone)
-        kind = 3 if parent is None else 2
-        candidates = []
-        offset = payload.find(signature)
-        while offset >= 0:
-            if offset + 9 <= len(payload) and payload[offset + 8] == kind:
-                candidates.append(offset)
-            offset = payload.find(signature, offset + 1)
-        if len(candidates) != 1:
-            raise ValueError("Missing or ambiguous gadget state bone")
-
-        offset = candidates[0]
-        pose_offset = offset + (22 if kind == 3 else 30)
-        if pose_offset + 64 > len(payload) or payload[offset + 8] != kind:
-            raise ValueError("Gadget state bone layout changed")
-        tag, zero, pose_type = struct.unpack_from("<III", payload, pose_offset - 12)
-        if (tag & 0xFFFF0000) != 0xFBF80000 or zero or pose_type != 0x8D37C90B:
-            raise ValueError("Unsupported gadget state bone pose")
-
-        values = struct.unpack_from("<16f", payload, pose_offset)
-        if not all(math.isfinite(x) for x in values) or (abs(sum(x * x for x in values[4:8]) - 1.0) > 0.001):
-            raise ValueError("Invalid gadget state bone pose")
-        source[bone] = _pose_to_gltf_matrix(BoneTransform(bone, values[:3], values[4:8]))
+    source = {
+        bone: _read_gadget_bone_matrix(payload, bone, is_root=(parent is None))
+        for bone, parent in graph.items()
+    }
 
     local = {}
     for bone, parent in graph.items():
