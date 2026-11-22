@@ -1292,25 +1292,34 @@ def read_gadget_animation_endpoint(payload, clip_uid, allow_event=False):
         cursor = end
     return channels
 
+@dataclass(frozen=True)
+class _GadgetPose:
+    clip_uid: int
+    geometry_uids: tuple[int, ...]
+    allow_event: bool = False
+    allow_source_root: bool = False
+    display_upright: bool = False
+
+_GADGET_POSES = {
+    0x10B3D0958: _GadgetPose(0x10B3D0958, (0x51190D3C8,)), # Open defuser
+    0x510F6B21D: _GadgetPose(0x4DDA375, (0x510F6B21D,), allow_source_root=True, display_upright=True,), # Single wooden doorway
+    0x3B6B1B84DD: _GadgetPose(0x3DC5E15D8E, (0x3D9BF49AF8,)), # Ace, unfolded
+    0x40705E87F8: _GadgetPose(0x42ED5203F2, (0x3D9BF75BAC,), allow_event=True), # Zero
+    0x27EFAE1DD9: _GadgetPose(0x28A87C1A0F, (0x23AEC3C7AD,), allow_source_root=True), # Gridlock
+    0x2E78D1D7D0: _GadgetPose(0xCFD4AB08, (0x53984ECCB, 0x7FE537C85)), # Montagne, retracted
+    0x6175F5EF50: _GadgetPose(0x6191BBAF54, (0x6146089EDC,), display_upright=True), # Rauora, single
+    0x6175F5EF52: _GadgetPose(0x6191BB24AF, (0x6146089EDC,), display_upright=True), # Rauora, double
+}
+
 def resolve_gadget_state_bindings(model_uid, payload, bindings):
-    """Apply verified source animation endpoints to alternate gadget states"""
-    state = {
-        0x10B3D0958: (0x10B3D0958, {0x51190D3C8}), # Defuser, open keyboard
-        0x510F6B21D: (0x4DDA375, {0x510F6B21D}), # Single wooden door, fully deployed
-        0x3B6B1B84DD: (0x3DC5E15D8E, {0x3D9BF49AF8}),
-        0x40705E87F8: (0x42ED5203F2, {0x3D9BF75BAC}),
-        0x27EFAE1DD9: (0x28A87C1A0F, {0x23AEC3C7AD}),
-        0x2E78D1D7D0: (0xCFD4AB08, {0x53984ECCB, 0x7FE537C85}),
-        0x6175F5EF50: (0x6191BBAF54, {0x6146089EDC}),
-        0x6175F5EF52: (0x6191BB24AF, {0x6146089EDC}),
-    }.get(model_uid)
-    if state is None:
+    """Apply the selected animation endpoint to the gadget's mesh bindings"""
+    pose = _GADGET_POSES.get(model_uid)
+    if pose is None:
         return bindings
 
-    clip_uid, expected_geometry = state
-    if set(bindings) != expected_geometry:
+    if set(bindings) != set(pose.geometry_uids):
         raise ValueError("Gadget state geometry changed")
-    channels = read_gadget_animation_endpoint(payload, clip_uid, allow_event=model_uid == 0x40705E87F8)
+    channels = read_gadget_animation_endpoint(payload, pose.clip_uid, allow_event=pose.allow_event)
 
     from src.skeleton import read_skeleton_parents
 
@@ -1385,13 +1394,13 @@ def resolve_gadget_state_bindings(model_uid, payload, bindings):
         for bone, matrix in zip(binding.bone_ids, _default_joint_node_matrices(binding))
         if bone == root
     ]
-    if model_uid in {0x27EFAE1DD9, 0x510F6B21D} and not root_matrices:
+    if pose.allow_source_root and not root_matrices:
         root_matrices = [source[root]]
     if not root_matrices or any(any(abs(a - b) > 0.0001 for a, b in zip(root_matrices[0], matrix)) for matrix in root_matrices):
         raise ValueError("Missing or conflicting gadget root bind pose")
 
     align = _gltf_multiply(root_matrices[0], invert_gltf_matrix(source[root]))
-    if model_uid in {0x510F6B21D, 0x6175F5EF50, 0x6175F5EF52}:
+    if pose.display_upright:
         # Display doorway panels upright. Gameplay placement is supplied at runtime
         upright = (
             1.0, 0.0, 0.0, 0.0,
