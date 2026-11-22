@@ -1341,6 +1341,51 @@ def _read_gadget_bone_matrix(payload: bytes, bone: int, *, is_root: bool) -> tup
 
     return _pose_to_gltf_matrix(BoneTransform(bone, values[:3], rotation))
 
+def _gadget_local_pose(graph, source, channels):
+    local = {}
+    for bone, parent in graph.items():
+        matrix = source[bone]
+        if parent is not None:
+            matrix = _gltf_multiply(invert_gltf_matrix(source[parent]), matrix)
+
+        channel = channels.get(bone, {})
+        if 2 in channel:
+            # rotation keys use Siege coordinates including their translation
+            translation = channel.get(5, (matrix[12], -matrix[14], matrix[13]))
+            matrix = _pose_to_gltf_matrix(BoneTransform(bone, translation, channel[2]))
+        elif 5 in channel:
+            x, y, z = channel[5]
+            matrix = (*matrix[:12], x, z, -y, 1.0)
+        local[bone] = matrix
+    return local
+
+def _apply_gadget_world_pose(bindings, graph, local, align):
+    world = {}
+    visiting = set()
+
+    def compose(bone):
+        if bone in world:
+            return world[bone]
+        if bone in visiting:
+            raise ValueError("Cyclic gadget state skeleton")
+
+        visiting.add(bone)
+        parent = graph[bone]
+        matrix = local[bone]
+        if parent is not None:
+            matrix = _gltf_multiply(compose(parent), matrix)
+
+        visiting.remove(bone)
+        world[bone] = matrix
+        return matrix
+
+    return {
+        uid: replace(binding, joint_node_matrices=tuple(
+            _gltf_multiply(align, compose(bone)) for bone in binding.bone_ids
+        ))
+        for uid, binding in bindings.items()
+    }
+
 def resolve_gadget_state_bindings(model_uid, payload, bindings):
     """Apply the selected animation endpoint to the gadget's mesh bindings"""
     pose = _GADGET_POSES.get(model_uid)
@@ -1371,32 +1416,7 @@ def resolve_gadget_state_bindings(model_uid, payload, bindings):
         for bone, parent in graph.items()
     }
 
-    local = {}
-    for bone, parent in graph.items():
-        matrix = source[bone] if parent is None else _gltf_multiply(invert_gltf_matrix(source[parent]), source[bone])
-        channel = channels.get(bone, {})
-        translation = channel.get(5, (matrix[12], -matrix[14], matrix[13]))
-        if 2 in channel:
-            matrix = _pose_to_gltf_matrix(BoneTransform(bone, translation, channel[2]))
-        elif 5 in channel:
-            matrix = (
-                *matrix[:12],
-                translation[0], translation[2], -translation[1], 1.0
-            )
-        local[bone] = matrix
-
-    posed = {}
-    visiting = set()
-
-    def compose(bone):
-        if bone not in posed:
-            if bone in visiting:
-                raise ValueError("Cyclic gadget state skeleton")
-            visiting.add(bone)
-            parent = graph[bone]
-            posed[bone] = local[bone] if parent is None else _gltf_multiply(compose(parent), local[bone])
-            visiting.remove(bone)
-        return posed[bone]
+    local = _gadget_local_pose(graph, source, channels)
 
     root_matrices = [
         matrix for binding in bindings.values()
@@ -1419,13 +1439,7 @@ def resolve_gadget_state_bindings(model_uid, payload, bindings):
         )
         align = _gltf_multiply(upright, align)
 
-    return {
-        uid: replace(binding, joint_node_matrices=tuple(
-            _gltf_multiply(align, compose(bone))
-            for bone in binding.bone_ids
-        ))
-        for uid, binding in bindings.items()
-    }
+    return _apply_gadget_world_pose(bindings, graph, local, align)
 
 def resolve_gridlock_bindings(model_uid, payload, bindings):
     """Assemble Trax stack using its inspected global skeleton pose"""
