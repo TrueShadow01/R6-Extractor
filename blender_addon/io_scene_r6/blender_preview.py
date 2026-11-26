@@ -129,38 +129,38 @@ def apply_clothing_preview(material, spec, document, gltf_path):
     def add3(values):
         return math_node("ADD", math_node("ADD", values[0], values[1]), values[2])
 
-    diffuse = image_node(diffuse_name, "Non-Color")
+    def mask_weights(diffuse):
+        if alpha_layers:
+            alpha = diffuse.outputs["Alpha"]
+            below_red = math_node("LESS_THAN", alpha, 0.75)
+            red = math_node("SUBTRACT", 1.0, below_red)
+            above_green = math_node("GREATER_THAN", alpha, 0.25)
+            green = math_node("MULTIPLY", above_green, math_node("SUBTRACT", 1.0, red))
+            return red, green, 0.0
 
-    if alpha_layers:
-        alpha = diffuse.outputs["Alpha"]
-        red = math_node("SUBTRACT", 1.0, math_node("LESS_THAN", alpha, 0.75))
-        green = math_node("MULTIPLY", math_node("GREATER_THAN", alpha, 0.25), math_node("SUBTRACT", 1.0, red))
-        weights = (red, green, 0.0)
-    else:
         mask = image_node(mask_name, "Non-Color")
         channels = nodes.new("ShaderNodeSeparateColor")
         links.new(mask.outputs["Color"], channels.inputs["Color"])
-        rgb = [
-            channels.outputs[name]
-            for name in ("Red", "Green", "Blue")
-        ]
+        rgb = [channels.outputs[name] for name in ("Red", "Green", "Blue")]
         divisor = math_node("MAXIMUM", add3(rgb), 1.0)
-        weights = tuple(math_node("DIVIDE", value, divisor) for value in rgb)
+        return tuple(math_node("DIVIDE", value, divisor) for value in rgb)
 
-    squared = [
-        math_node("MULTIPLY", value, value)
-        for value in weights
-    ]
-    strength = math_node("MINIMUM", math_node("SQRT", add3(squared), 0.0), 1.0)
+    diffuse = image_node(diffuse_name, "Non-Color")
+    weights = mask_weights(diffuse)
+    squared = [math_node("MULTIPLY", weight, weight) for weight in weights]
+    magnitude = math_node("SQRT", add3(squared), 0.0)
+    strength = math_node("MINIMUM", magnitude, 1.0)
     factor = nodes.new("ShaderNodeCombineXYZ")
 
-    # Shader parameters use 0.5 as neutral - Nyx
+    # tint of 0.5 gives a gain of 1.0
     for channel in range(3):
         weighted = add3([
-            math_node("MULTIPLY", weights[index], uniforms[name][channel])
-            for index, name in enumerate(names)
+            math_node("MULTIPLY", weight, uniforms[name][channel])
+            for weight, name in zip(weights, names)
         ])
-        gain = math_node("ADD", 1.0, math_node("MULTIPLY", math_node("MULTIPLY", strength, 2.0), math_node("SUBTRACT", weighted, 0.5)))
+        scale = math_node("MULTIPLY", strength, 2.0)
+        offset = math_node("SUBTRACT", weighted, 0.5)
+        gain = math_node("ADD", 1.0, math_node("MULTIPLY", scale, offset))
         links.new(gain, factor.inputs[channel])
 
     cloth_base = diffuse.outputs["Color"]
@@ -172,37 +172,41 @@ def apply_clothing_preview(material, spec, document, gltf_path):
         source_v = math_node("SUBTRACT", 1.0, uv_channels.outputs["Y"])
         pattern = None
 
-        for index, (constant, filename, transform) in enumerate(pattern_sources):
+        def pattern_sample(index, constant, filename, transform):
             if constant is not None:
                 color = nodes.new("ShaderNodeRGB")
                 color.outputs[0].default_value = (*constant, 1.0)
-                sample = color.outputs[0]
-            else:
-                u, v = source_u, source_v
-                scale_u, scale_v, degrees = transform
-                if index != 0:
-                    u = math_node("MULTIPLY", u, scale_u)
-                    v = math_node("MULTIPLY", v, scale_v)
+                return color.outputs[0]
 
-                u = math_node("SUBTRACT", u, 0.5)
-                v = math_node("SUBTRACT", v, 0.5)
-                c, s = math.cos(math.radians(degrees)), math.sin(math.radians(degrees))
-                rotated_u = math_node("SUBTRACT", math_node("MULTIPLY", u, c), math_node("MULTIPLY", v, s))
-                rotated_v = math_node("ADD", math_node("MULTIPLY", u, s), math_node("MULTIPLY", v, c))
-                u = math_node("ADD", rotated_u, 0.5)
-                v = math_node("ADD", rotated_v, 0.5)
+            u, v = source_u, source_v
+            scale_u, scale_v, degrees = transform
+            # first layer scales after rotation. Other layers scale before it
+            if index != 0:
+                u = math_node("MULTIPLY", u, scale_u)
+                v = math_node("MULTIPLY", v, scale_v)
 
-                if index == 0:
-                    u = math_node("MULTIPLY", u, scale_u)
-                    v = math_node("MULTIPLY", v, scale_v)
+            u = math_node("SUBTRACT", u, 0.5)
+            v = math_node("SUBTRACT", v, 0.5)
+            radians = math.radians(degrees)
+            cosine, sine = math.cos(radians), math.sin(radians)
+            rotated_u = math_node("SUBTRACT", math_node("MULTIPLY", u, cosine), math_node("MULTIPLY", v, sine))
+            rotated_v = math_node("ADD", math_node("MULTIPLY", u, sine), math_node("MULTIPLY", v, cosine))
+            u = math_node("ADD", rotated_u, 0.5)
+            v = math_node("ADD", rotated_v, 0.5)
 
-                transformed_uv = nodes.new("ShaderNodeCombineXYZ")
-                links.new(u, transformed_uv.inputs["X"])
-                links.new(math_node("SUBTRACT", 1.0, v), transformed_uv.inputs["Y"])
-                texture = image_node(filename, "Non-Color")
-                links.new(transformed_uv.outputs[0], texture.inputs["Vector"])
-                sample = texture.outputs["Color"]
+            if index == 0:
+                u = math_node("MULTIPLY", u, scale_u)
+                v = math_node("MULTIPLY", v, scale_v)
 
+            transformed_uv = nodes.new("ShaderNodeCombineXYZ")
+            links.new(u, transformed_uv.inputs["X"])
+            links.new(math_node("SUBTRACT", 1.0, v), transformed_uv.inputs["Y"])
+            texture = image_node(filename, "Non-Color")
+            links.new(transformed_uv.outputs[0], texture.inputs["Vector"])
+            return texture.outputs["Color"]
+        
+        for index, (constant, filename, transform) in enumerate(pattern_sources):
+            sample = pattern_sample(index, constant, filename, transform)
             weighted = nodes.new("ShaderNodeVectorMath")
             weighted.operation = "SCALE"
             links.new(sample, weighted.inputs[0])
