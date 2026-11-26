@@ -453,6 +453,90 @@ def apply_eye_preview(material, principled, extras):
     links.new(rough.outputs[0], principled.inputs["Roughness"])
     principled.inputs["Metallic"].default_value = 0.0
 
+def apply_packed_material_preview(material, principled, extras, gltf_path):
+    filename = extras.get("siegePackedMaterialTexture")
+    shader_uid = extras.get("siegeShaderUid")
+    if principled is None or filename is None:
+        return
+    if shader_uid in ("000000003051C028", "00000055B93242F6"):
+        return
+
+    path = gltf_path.parent / filename
+    if not path.is_file():
+        return
+
+    uses_reflectance = shader_uid in {
+        "000000003BD13B9E",
+        "000000003CAE6B71",
+        "0000001397A32F38",
+    }
+    nodes = material.node_tree.nodes
+    links = material.node_tree.links
+    x, y = principled.location
+
+    image = bpy.data.images.load(str(path), check_existing=True)
+    image.colorspace_settings.name = "Non-Color"
+
+    texture = nodes.new("ShaderNodeTexImage")
+    texture.name = "Siege Packed Material"
+    texture.label = filename
+    texture.image = image
+    texture.location = (x - 600, y - 500)
+
+    separate = nodes.new("ShaderNodeSeparateColor")
+    separate.name = "Siege Material Channels"
+    separate.label = (
+        "R: Metalness G: Glossiness B: Reflectance" if uses_reflectance
+        else "R: Metalness G: Glossiness B: Cavity"
+    )
+    separate.location = (x - 350, y - 500)
+    links.new(texture.outputs["Color"], separate.inputs["Color"])
+
+    roughness = nodes.new("ShaderNodeMath")
+    roughness.name = "Siege Roughness"
+    roughness.label = "1 - Glossiness"
+    roughness.operation = "SUBTRACT"
+    roughness.inputs[0].default_value = 1.0
+    roughness.location = (x - 120, y - 600)
+    links.new(separate.outputs["Green"], roughness.inputs[1])
+    links.new(roughness.outputs["Value"], principled.inputs["Roughness"])
+
+    metalness = separate.outputs["Red"]
+    if uses_reflectance:
+        decode = nodes.new("ShaderNodeMath")
+        decode.name = "Siege Metalness Decode"
+        decode.label = "Packed R ^ 2.2"
+        decode.operation = "POWER"
+        decode.inputs[1].default_value = 2.2
+        decode.location = (x - 120, y - 450)
+        links.new(metalness, decode.inputs[0])
+        metalness = decode.outputs["Value"]
+    links.new(metalness, principled.inputs["Metallic"])
+
+    if not uses_reflectance:
+        return
+
+    reflectance = nodes.new("ShaderNodeMath")
+    reflectance.name = "Siege Reflectance Decode"
+    reflectance.label = "Packed B ^ 2.2"
+    reflectance.operation = "POWER"
+    reflectance.inputs[1].default_value = 2.2
+    reflectance.location = (x - 350, y - 850)
+    links.new(separate.outputs["Blue"], reflectance.inputs[0])
+
+    level = nodes.new("ShaderNodeMath")
+    level.name = "Siege Specular Level"
+    level.operation = "MULTIPLY"
+    level.inputs[1].default_value = 0.5
+    level.location = (x - 120, y - 850)
+    links.new(reflectance.outputs["Value"], level.inputs[0])
+
+    ior = principled.inputs["IOR"]
+    for link in tuple(ior.links):
+        links.remove(link)
+    ior.default_value = 1.5
+    links.new(level.outputs["Value"], principled.inputs["Specular IOR Level"])
+
 def apply_siege_materials(gltf_path: Path, *, materials=None) -> None:
     document = json.loads(gltf_path.read_text(encoding="utf-8"))
 
@@ -478,7 +562,6 @@ def apply_siege_materials(gltf_path: Path, *, materials=None) -> None:
             continue
 
         nodes = material.node_tree.nodes
-        links = material.node_tree.links
 
         principled = next(
             (
@@ -494,96 +577,7 @@ def apply_siege_materials(gltf_path: Path, *, materials=None) -> None:
         if apply_experimental_hair(material, principled, extras, gltf_path):
             continue
 
-        packed_filename = extras.get("siegePackedMaterialTexture")
-
-        if principled is not None and packed_filename is not None and extras.get("siegeShaderUid") not in ("000000003051C028", "00000055B93242F6"):
-            packed_path = gltf_path.parent / packed_filename
-
-            if packed_path.is_file():
-                image = bpy.data.images.load(str(packed_path), check_existing=True)
-                image.colorspace_settings.name = "Non-Color"
-
-                texture = nodes.new("ShaderNodeTexImage")
-                texture.name = "Siege Packed Material"
-                texture.label = packed_filename
-                texture.image = image
-                texture.location = (principled.location.x - 600, principled.location.y - 500)
-
-                separate = nodes.new("ShaderNodeSeparateColor")
-                separate.name = "Siege Material Channels"
-                separate.label = "R: Metalness G: Glossiness B: Cavity"
-                separate.location = (principled.location.x - 350, principled.location.y - 500)
-
-                roughness = nodes.new("ShaderNodeMath")
-                roughness.name = "Siege Roughness"
-                roughness.label = "1 - Glossiness"
-                roughness.operation = "SUBTRACT"
-                roughness.inputs[0].default_value = 1.0
-                roughness.location = (principled.location.x - 120, principled.location.y - 600)
-
-                links.new(texture.outputs["Color"], separate.inputs["Color"])
-                links.new(separate.outputs["Green"], roughness.inputs[1])
-
-                metallic_input = principled.inputs.get("Metallic")
-                roughness_input = principled.inputs.get("Roughness")
-
-                if metallic_input is not None:
-                    if metallic_input.is_linked:
-                        links.remove(metallic_input.links[0])
-
-                    metalness_output = separate.outputs["Red"]
-                    if extras.get("siegeShaderUid") in {
-                        "000000003BD13B9E",
-                        "000000003CAE6B71",
-                        "0000001397A32F38"
-                    }:
-                        # Nyx, the shader said 2.2. Victor brought receipts - Blake
-                        decode = nodes.new("ShaderNodeMath")
-                        decode.name = "Siege Metalness Decode"
-                        decode.label = "Packed R ^ 2.2"
-                        decode.operation = "POWER"
-                        decode.inputs[1].default_value = 2.2
-                        decode.location = (principled.location.x - 120, principled.location.y - 450)
-                        links.new(metalness_output, decode.inputs[0])
-                        metalness_output = decode.outputs["Value"]
-
-                    links.new(metalness_output, metallic_input)
-
-                if roughness_input is not None:
-                    if roughness_input.is_linked:
-                        links.remove(roughness_input.links[0])
-
-                    links.new(roughness.outputs["Value"], roughness_input)
-
-                if extras.get("siegeShaderUid") in {
-                    "000000003BD13B9E",
-                    "000000003CAE6B71",
-                    "0000001397A32F38"
-                }:
-                    # Victor: blue controls dielectric reflection, not base color
-                    separate.label = "R: Metalness G: Glossiness B: Reflectance"
-
-                    reflectance = nodes.new("ShaderNodeMath")
-                    reflectance.name = "Siege Reflectance Decode"
-                    reflectance.label = "Packed B ^ 2.2"
-                    reflectance.operation = "POWER"
-                    reflectance.inputs[1].default_value = 2.2
-                    reflectance.location = (principled.location.x - 350, principled.location.y - 850)
-                    links.new(separate.outputs["Blue"], reflectance.inputs[0])
-
-                    level = nodes.new("ShaderNodeMath")
-                    level.name = "Siege Specular Level"
-                    level.operation = "MULTIPLY"
-                    level.inputs[1].default_value = 0.5
-                    level.location = (principled.location.x - 120, principled.location.y - 850)
-                    links.new(reflectance.outputs["Value"], level.inputs[0])
-
-                    for socket_name in ("IOR", "Specular IOR Level"):
-                        for link in tuple(principled.inputs[socket_name].links):
-                            links.remove(link)
-
-                    principled.inputs["IOR"].default_value = 1.5
-                    links.new(level.outputs["Value"], principled.inputs["Specular IOR Level"])
+        apply_packed_material_preview(material, principled, extras, gltf_path)
 
         if extras.get("siegeShaderUid") == "0000001397A32F38":
             spec = next(
