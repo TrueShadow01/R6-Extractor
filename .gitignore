@@ -1,9 +1,6 @@
 # config
 config.py
 
-# Oodle runtime
-oo2core_*.dll
-
 # Extracted game assets
 /output/
 /extracted/
