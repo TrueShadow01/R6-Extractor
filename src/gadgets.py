@@ -88,6 +88,7 @@ GADGETS = (
     Gadget(0x55DC2F2157, "Osa - Talon-8 shield (deployed)", 0x55192D7613, 0x55192D8838, 0x55192D8785),
     Gadget(0x547BC75B93, "Pulse - Heartbeat Sensor", 0x37802D16C4, 0x547BC67543, 0x547BC674D9),
     Gadget(0x5BC8F5214C, "Ram - BU-GI", 0x5C6FE20207, 0x5C9F2F26F0, 0x5C9F2F26C2),
+    Gadget(0x5C9F2FB16F, "Ram - BU-GI activator", 0x5C6FE20207, 0x5C9F2F26F0, 0x5C9F2F26C2),
     Gadget(0x6047CFE767, "Rauora - D.O.M. launcher", 0x6047CFC135, 0x6047CFE7DA, 0x6047CFE72F),
     Gadget(0x57A0ADFEC2, "Sens - R.O.U. projector", 0x57A0ADDBC9, 0x57A0ADFF93, 0x57A0ADFF48),
     Gadget(0x6047CFF9C4, "Skopos - Inactive-shell shield (component)", 0x5F2472B3A5, 0x5F2472DA70, 0x5F2472DA36),
@@ -188,6 +189,7 @@ class _ProjectileSource:
     layout: int | None # None selectes the compact world-item layout
 
 _PROJECTILE_SOURCES = {
+    0x5C9F2FB16F: _ProjectileSource(0x5BC8F5214C, 0x5C9F2FB152, 0x39FF90CE, 1, 0x5C9F2FB166, 0),
     0x106FD48B3: _ProjectileSource(0x9B2CAEFC, 0x441DE0A334, 0x39FF90CE, 1, 0x441DE0A32C, 0),
     0x61F5F3362B: _ProjectileSource(0x60C4EE7E3B, 0x61F5F3362F, 0x39FF90CE, 1, 0x61F5F3362A, 0),
     0x1A736DC79: _ProjectileSource(0x9B2CAF2C, 0x56EFA1431D, 0x39FF90CE, 1, 0x1A736DC7C, None),
@@ -217,7 +219,7 @@ def _validate_equipment_link(records, model_uid: int, appearance, source: _Proje
     if model_uid == 0x1A736DC79 and registry._u64(appearance.data, 134) != source.item_uid:
         raise ValueError("Kapkan placement drill reference changed")
 
-    if model_uid in (0x106FD48B3, 0x61F5F3362B):
+    if model_uid in (0x106FD48B3, 0x61F5F3362B, 0x5C9F2FB16F):
         if registry._u64(appearance.data, 134) != source.item_uid:
             raise ValueError("Equipment activator reference changed")
 
