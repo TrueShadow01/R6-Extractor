@@ -93,7 +93,7 @@ collection = COLLECT(
     name="R6ForgeExtractor",
 )
 
-for filename in ("README.md", "LICENSE"):
+for filename in ("README.md", "LICENSE", "oo2core_8_win64.dll"):
     shutil.copy2(project / filename, Path(collection.name) / filename)
 
 image_directory = Path(collection.name) / "docs" / "images"

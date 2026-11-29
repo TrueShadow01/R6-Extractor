@@ -129,38 +129,38 @@ def apply_clothing_preview(material, spec, document, gltf_path):
     def add3(values):
         return math_node("ADD", math_node("ADD", values[0], values[1]), values[2])
 
-    diffuse = image_node(diffuse_name, "Non-Color")
+    def mask_weights(diffuse):
+        if alpha_layers:
+            alpha = diffuse.outputs["Alpha"]
+            below_red = math_node("LESS_THAN", alpha, 0.75)
+            red = math_node("SUBTRACT", 1.0, below_red)
+            above_green = math_node("GREATER_THAN", alpha, 0.25)
+            green = math_node("MULTIPLY", above_green, math_node("SUBTRACT", 1.0, red))
+            return red, green, 0.0
 
-    if alpha_layers:
-        alpha = diffuse.outputs["Alpha"]
-        red = math_node("SUBTRACT", 1.0, math_node("LESS_THAN", alpha, 0.75))
-        green = math_node("MULTIPLY", math_node("GREATER_THAN", alpha, 0.25), math_node("SUBTRACT", 1.0, red))
-        weights = (red, green, 0.0)
-    else:
         mask = image_node(mask_name, "Non-Color")
         channels = nodes.new("ShaderNodeSeparateColor")
         links.new(mask.outputs["Color"], channels.inputs["Color"])
-        rgb = [
-            channels.outputs[name]
-            for name in ("Red", "Green", "Blue")
-        ]
+        rgb = [channels.outputs[name] for name in ("Red", "Green", "Blue")]
         divisor = math_node("MAXIMUM", add3(rgb), 1.0)
-        weights = tuple(math_node("DIVIDE", value, divisor) for value in rgb)
+        return tuple(math_node("DIVIDE", value, divisor) for value in rgb)
 
-    squared = [
-        math_node("MULTIPLY", value, value)
-        for value in weights
-    ]
-    strength = math_node("MINIMUM", math_node("SQRT", add3(squared), 0.0), 1.0)
+    diffuse = image_node(diffuse_name, "Non-Color")
+    weights = mask_weights(diffuse)
+    squared = [math_node("MULTIPLY", weight, weight) for weight in weights]
+    magnitude = math_node("SQRT", add3(squared), 0.0)
+    strength = math_node("MINIMUM", magnitude, 1.0)
     factor = nodes.new("ShaderNodeCombineXYZ")
 
-    # Shader parameters use 0.5 as neutral - Nyx
+    # tint of 0.5 gives a gain of 1.0
     for channel in range(3):
         weighted = add3([
-            math_node("MULTIPLY", weights[index], uniforms[name][channel])
-            for index, name in enumerate(names)
+            math_node("MULTIPLY", weight, uniforms[name][channel])
+            for weight, name in zip(weights, names)
         ])
-        gain = math_node("ADD", 1.0, math_node("MULTIPLY", math_node("MULTIPLY", strength, 2.0), math_node("SUBTRACT", weighted, 0.5)))
+        scale = math_node("MULTIPLY", strength, 2.0)
+        offset = math_node("SUBTRACT", weighted, 0.5)
+        gain = math_node("ADD", 1.0, math_node("MULTIPLY", scale, offset))
         links.new(gain, factor.inputs[channel])
 
     cloth_base = diffuse.outputs["Color"]
@@ -172,37 +172,41 @@ def apply_clothing_preview(material, spec, document, gltf_path):
         source_v = math_node("SUBTRACT", 1.0, uv_channels.outputs["Y"])
         pattern = None
 
-        for index, (constant, filename, transform) in enumerate(pattern_sources):
+        def pattern_sample(index, constant, filename, transform):
             if constant is not None:
                 color = nodes.new("ShaderNodeRGB")
                 color.outputs[0].default_value = (*constant, 1.0)
-                sample = color.outputs[0]
-            else:
-                u, v = source_u, source_v
-                scale_u, scale_v, degrees = transform
-                if index != 0:
-                    u = math_node("MULTIPLY", u, scale_u)
-                    v = math_node("MULTIPLY", v, scale_v)
+                return color.outputs[0]
 
-                u = math_node("SUBTRACT", u, 0.5)
-                v = math_node("SUBTRACT", v, 0.5)
-                c, s = math.cos(math.radians(degrees)), math.sin(math.radians(degrees))
-                rotated_u = math_node("SUBTRACT", math_node("MULTIPLY", u, c), math_node("MULTIPLY", v, s))
-                rotated_v = math_node("ADD", math_node("MULTIPLY", u, s), math_node("MULTIPLY", v, c))
-                u = math_node("ADD", rotated_u, 0.5)
-                v = math_node("ADD", rotated_v, 0.5)
+            u, v = source_u, source_v
+            scale_u, scale_v, degrees = transform
+            # first layer scales after rotation. Other layers scale before it
+            if index != 0:
+                u = math_node("MULTIPLY", u, scale_u)
+                v = math_node("MULTIPLY", v, scale_v)
 
-                if index == 0:
-                    u = math_node("MULTIPLY", u, scale_u)
-                    v = math_node("MULTIPLY", v, scale_v)
+            u = math_node("SUBTRACT", u, 0.5)
+            v = math_node("SUBTRACT", v, 0.5)
+            radians = math.radians(degrees)
+            cosine, sine = math.cos(radians), math.sin(radians)
+            rotated_u = math_node("SUBTRACT", math_node("MULTIPLY", u, cosine), math_node("MULTIPLY", v, sine))
+            rotated_v = math_node("ADD", math_node("MULTIPLY", u, sine), math_node("MULTIPLY", v, cosine))
+            u = math_node("ADD", rotated_u, 0.5)
+            v = math_node("ADD", rotated_v, 0.5)
 
-                transformed_uv = nodes.new("ShaderNodeCombineXYZ")
-                links.new(u, transformed_uv.inputs["X"])
-                links.new(math_node("SUBTRACT", 1.0, v), transformed_uv.inputs["Y"])
-                texture = image_node(filename, "Non-Color")
-                links.new(transformed_uv.outputs[0], texture.inputs["Vector"])
-                sample = texture.outputs["Color"]
+            if index == 0:
+                u = math_node("MULTIPLY", u, scale_u)
+                v = math_node("MULTIPLY", v, scale_v)
 
+            transformed_uv = nodes.new("ShaderNodeCombineXYZ")
+            links.new(u, transformed_uv.inputs["X"])
+            links.new(math_node("SUBTRACT", 1.0, v), transformed_uv.inputs["Y"])
+            texture = image_node(filename, "Non-Color")
+            links.new(transformed_uv.outputs[0], texture.inputs["Vector"])
+            return texture.outputs["Color"]
+        
+        for index, (constant, filename, transform) in enumerate(pattern_sources):
+            sample = pattern_sample(index, constant, filename, transform)
             weighted = nodes.new("ShaderNodeVectorMath")
             weighted.operation = "SCALE"
             links.new(sample, weighted.inputs[0])
@@ -365,6 +369,178 @@ def layout_material_nodes(material):
 
     arrange(None)
 
+def apply_eye_preview(material, principled, extras):
+    if principled is None:
+        return
+
+    nodes = material.node_tree.nodes
+    links = material.node_tree.links
+
+    base = principled.inputs["Base Color"]
+    if not base.is_linked or base.links[0].from_node.type != "TEX_IMAGE":
+        return # Apply once to a fresh glTF import
+
+    texture = base.links[0].from_node
+    uniforms = extras.get("siegeShaderUniforms", {})
+    required = (
+        "ScleraColorWhite", "ScleraColorBlack",
+        "IrisColorWhite", "IrisColorBlack", "IrisUVRadius",
+        "IrisGlossiness", "ScleraGlossiness",
+    )
+    if any(name not in uniforms for name in required):
+        raise ValueError("Re-export the head with eye property overrides")
+
+    radius = float(uniforms["IrisUVRadius"][0])
+    if not 0.0 < radius < 0.5:
+        raise ValueError("Eye radius is still a placeholder, re-export the head")
+
+    # eyelashes share this image, isolate eye data color space
+    texture.image = texture.image.copy()
+    texture.image.colorspace_settings.name = "Non-Color"
+    links.remove(base.links[0])
+
+    def color(name):
+        return tuple(
+            v / 12.92 if v <= 0.04045
+            else ((v + 0.055) / 1.055) ** 2.4
+            for v in uniforms[name][:3]
+        ) + (1.0,)
+
+    def mix(label, factor, dark, light):
+        node = nodes.new("ShaderNodeMixRGB")
+        node.label = label
+        node.inputs[1].default_value = dark
+        node.inputs[2].default_value = light
+        links.new(factor, node.inputs[0])
+        return node
+
+    channels = nodes.new("ShaderNodeSeparateColor")
+    links.new(texture.outputs["Color"], channels.inputs["Color"])
+
+    sclera = mix("Sclera tint", channels.outputs["Red"], color("ScleraColorBlack"), color("ScleraColorWhite"))
+    iris = mix("Iris tint", channels.outputs["Red"], color("IrisColorBlack"), color("IrisColorWhite"))
+    pupil = mix("Pupil / Iris detail", texture.outputs["Alpha"], (0, 0, 0, 1), (1, 1, 1, 1))
+    links.new(iris.outputs[0], pupil.inputs[2])
+
+    # preview mapping for current eye atla's right half
+    uv = nodes.new("ShaderNodeTexCoord")
+    offset = nodes.new("ShaderNodeVectorMath")
+    offset.operation = "SUBTRACT"
+    offset.inputs[1].default_value = (0.75, 0.5, 0.0)
+    links.new(uv.outputs["UV"], offset.inputs[0])
+
+    scale = nodes.new("ShaderNodeVectorMath")
+    scale.operation = "MULTIPLY"
+    scale.inputs[1].default_value = (2.0, 1.0, 0.0)
+    links.new(offset.outputs["Vector"], scale.inputs[0])
+
+    distance = nodes.new("ShaderNodeVectorMath")
+    distance.operation = "LENGTH"
+    links.new(scale.outputs["Vector"], distance.inputs[0])
+
+    mask = nodes.new("ShaderNodeMapRange")
+    mask.clamp = True
+    mask.inputs["From Min"].default_value = radius - 0.01
+    mask.inputs["From Max"].default_value = radius
+    mask.inputs["To Min"].default_value = 1.0
+    mask.inputs["To Max"].default_value = 0.0
+    links.new(distance.outputs["Value"], mask.inputs["Value"])
+
+    combined = mix("Eye surface", mask.outputs["Result"], (0, 0, 0, 1), (1, 1, 1, 1))
+    links.new(sclera.outputs[0], combined.inputs[1])
+    links.new(pupil.outputs[0], combined.inputs[2])
+    links.new(combined.outputs[0], base)
+
+    sclera_roughness = 1.0 - float(uniforms["ScleraGlossiness"][0])
+    iris_roughness = 1.0 - float(uniforms["IrisGlossiness"][0])
+    rough = mix("Eye roughness", mask.outputs["Result"], (sclera_roughness,) * 3 + (1.0,), (iris_roughness,) * 3 + (1.0,))
+    links.new(rough.outputs[0], principled.inputs["Roughness"])
+    principled.inputs["Metallic"].default_value = 0.0
+
+def apply_packed_material_preview(material, principled, extras, gltf_path):
+    filename = extras.get("siegePackedMaterialTexture")
+    shader_uid = extras.get("siegeShaderUid")
+    if principled is None or filename is None:
+        return
+    if shader_uid in ("000000003051C028", "00000055B93242F6"):
+        return
+
+    path = gltf_path.parent / filename
+    if not path.is_file():
+        return
+
+    uses_reflectance = shader_uid in {
+        "000000003BD13B9E",
+        "000000003CAE6B71",
+        "0000001397A32F38",
+    }
+    nodes = material.node_tree.nodes
+    links = material.node_tree.links
+    x, y = principled.location
+
+    image = bpy.data.images.load(str(path), check_existing=True)
+    image.colorspace_settings.name = "Non-Color"
+
+    texture = nodes.new("ShaderNodeTexImage")
+    texture.name = "Siege Packed Material"
+    texture.label = filename
+    texture.image = image
+    texture.location = (x - 600, y - 500)
+
+    separate = nodes.new("ShaderNodeSeparateColor")
+    separate.name = "Siege Material Channels"
+    separate.label = (
+        "R: Metalness G: Glossiness B: Reflectance" if uses_reflectance
+        else "R: Metalness G: Glossiness B: Cavity"
+    )
+    separate.location = (x - 350, y - 500)
+    links.new(texture.outputs["Color"], separate.inputs["Color"])
+
+    roughness = nodes.new("ShaderNodeMath")
+    roughness.name = "Siege Roughness"
+    roughness.label = "1 - Glossiness"
+    roughness.operation = "SUBTRACT"
+    roughness.inputs[0].default_value = 1.0
+    roughness.location = (x - 120, y - 600)
+    links.new(separate.outputs["Green"], roughness.inputs[1])
+    links.new(roughness.outputs["Value"], principled.inputs["Roughness"])
+
+    metalness = separate.outputs["Red"]
+    if uses_reflectance:
+        decode = nodes.new("ShaderNodeMath")
+        decode.name = "Siege Metalness Decode"
+        decode.label = "Packed R ^ 2.2"
+        decode.operation = "POWER"
+        decode.inputs[1].default_value = 2.2
+        decode.location = (x - 120, y - 450)
+        links.new(metalness, decode.inputs[0])
+        metalness = decode.outputs["Value"]
+    links.new(metalness, principled.inputs["Metallic"])
+
+    if not uses_reflectance:
+        return
+
+    reflectance = nodes.new("ShaderNodeMath")
+    reflectance.name = "Siege Reflectance Decode"
+    reflectance.label = "Packed B ^ 2.2"
+    reflectance.operation = "POWER"
+    reflectance.inputs[1].default_value = 2.2
+    reflectance.location = (x - 350, y - 850)
+    links.new(separate.outputs["Blue"], reflectance.inputs[0])
+
+    level = nodes.new("ShaderNodeMath")
+    level.name = "Siege Specular Level"
+    level.operation = "MULTIPLY"
+    level.inputs[1].default_value = 0.5
+    level.location = (x - 120, y - 850)
+    links.new(reflectance.outputs["Value"], level.inputs[0])
+
+    ior = principled.inputs["IOR"]
+    for link in tuple(ior.links):
+        links.remove(link)
+    ior.default_value = 1.5
+    links.new(level.outputs["Value"], principled.inputs["Specular IOR Level"])
+
 def apply_siege_materials(gltf_path: Path, *, materials=None) -> None:
     document = json.loads(gltf_path.read_text(encoding="utf-8"))
 
@@ -390,7 +566,6 @@ def apply_siege_materials(gltf_path: Path, *, materials=None) -> None:
             continue
 
         nodes = material.node_tree.nodes
-        links = material.node_tree.links
 
         principled = next(
             (
@@ -406,96 +581,7 @@ def apply_siege_materials(gltf_path: Path, *, materials=None) -> None:
         if apply_experimental_hair(material, principled, extras, gltf_path):
             continue
 
-        packed_filename = extras.get("siegePackedMaterialTexture")
-
-        if principled is not None and packed_filename is not None and extras.get("siegeShaderUid") not in ("000000003051C028", "00000055B93242F6"):
-            packed_path = gltf_path.parent / packed_filename
-
-            if packed_path.is_file():
-                image = bpy.data.images.load(str(packed_path), check_existing=True)
-                image.colorspace_settings.name = "Non-Color"
-
-                texture = nodes.new("ShaderNodeTexImage")
-                texture.name = "Siege Packed Material"
-                texture.label = packed_filename
-                texture.image = image
-                texture.location = (principled.location.x - 600, principled.location.y - 500)
-
-                separate = nodes.new("ShaderNodeSeparateColor")
-                separate.name = "Siege Material Channels"
-                separate.label = "R: Metalness G: Glossiness B: Cavity"
-                separate.location = (principled.location.x - 350, principled.location.y - 500)
-
-                roughness = nodes.new("ShaderNodeMath")
-                roughness.name = "Siege Roughness"
-                roughness.label = "1 - Glossiness"
-                roughness.operation = "SUBTRACT"
-                roughness.inputs[0].default_value = 1.0
-                roughness.location = (principled.location.x - 120, principled.location.y - 600)
-
-                links.new(texture.outputs["Color"], separate.inputs["Color"])
-                links.new(separate.outputs["Green"], roughness.inputs[1])
-
-                metallic_input = principled.inputs.get("Metallic")
-                roughness_input = principled.inputs.get("Roughness")
-
-                if metallic_input is not None:
-                    if metallic_input.is_linked:
-                        links.remove(metallic_input.links[0])
-
-                    metalness_output = separate.outputs["Red"]
-                    if extras.get("siegeShaderUid") in {
-                        "000000003BD13B9E",
-                        "000000003CAE6B71",
-                        "0000001397A32F38"
-                    }:
-                        # Nyx, the shader said 2.2. Victor brought receipts - Blake
-                        decode = nodes.new("ShaderNodeMath")
-                        decode.name = "Siege Metalness Decode"
-                        decode.label = "Packed R ^ 2.2"
-                        decode.operation = "POWER"
-                        decode.inputs[1].default_value = 2.2
-                        decode.location = (principled.location.x - 120, principled.location.y - 450)
-                        links.new(metalness_output, decode.inputs[0])
-                        metalness_output = decode.outputs["Value"]
-
-                    links.new(metalness_output, metallic_input)
-
-                if roughness_input is not None:
-                    if roughness_input.is_linked:
-                        links.remove(roughness_input.links[0])
-
-                    links.new(roughness.outputs["Value"], roughness_input)
-
-                if extras.get("siegeShaderUid") in {
-                    "000000003BD13B9E",
-                    "000000003CAE6B71",
-                    "0000001397A32F38"
-                }:
-                    # Victor: blue controls dielectric reflection, not base color
-                    separate.label = "R: Metalness G: Glossiness B: Reflectance"
-
-                    reflectance = nodes.new("ShaderNodeMath")
-                    reflectance.name = "Siege Reflectance Decode"
-                    reflectance.label = "Packed B ^ 2.2"
-                    reflectance.operation = "POWER"
-                    reflectance.inputs[1].default_value = 2.2
-                    reflectance.location = (principled.location.x - 350, principled.location.y - 850)
-                    links.new(separate.outputs["Blue"], reflectance.inputs[0])
-
-                    level = nodes.new("ShaderNodeMath")
-                    level.name = "Siege Specular Level"
-                    level.operation = "MULTIPLY"
-                    level.inputs[1].default_value = 0.5
-                    level.location = (principled.location.x - 120, principled.location.y - 850)
-                    links.new(reflectance.outputs["Value"], level.inputs[0])
-
-                    for socket_name in ("IOR", "Specular IOR Level"):
-                        for link in tuple(principled.inputs[socket_name].links):
-                            links.remove(link)
-
-                    principled.inputs["IOR"].default_value = 1.5
-                    links.new(level.outputs["Value"], principled.inputs["Specular IOR Level"])
+        apply_packed_material_preview(material, principled, extras, gltf_path)
 
         if extras.get("siegeShaderUid") == "0000001397A32F38":
             spec = next(
@@ -505,89 +591,7 @@ def apply_siege_materials(gltf_path: Path, *, materials=None) -> None:
             apply_clothing_preview(material, spec, document, gltf_path)
 
         if extras.get("siegeShaderUid") == "000000557005948D":
-            if principled is None:
-                continue
-
-            base = principled.inputs["Base Color"]
-            if not base.is_linked or base.links[0].from_node.type != "TEX_IMAGE":
-                continue # Apply once to a fresh glTF import
-
-            texture = base.links[0].from_node
-            uniforms = extras.get("siegeShaderUniforms", {})
-            required = (
-                "ScleraColorWhite", "ScleraColorBlack",
-                "IrisColorWhite", "IrisColorBlack", "IrisUVRadius",
-                "IrisGlossiness", "ScleraGlossiness",
-            )
-            if any(name not in uniforms for name in required):
-                raise ValueError("Re-export the head with eye property overrides")
-
-            radius = float(uniforms["IrisUVRadius"][0])
-            if not 0.0 < radius < 0.5:
-                raise ValueError("Eye radius is still a placeholder, re-export the head")
-
-            # Eyelashes share this image, isolate the eye data color space
-            texture.image = texture.image.copy()
-            texture.image.colorspace_settings.name = "Non-Color"
-            links.remove(base.links[0])
-
-            def color(name):
-                return tuple(
-                    v / 12.92 if v <= 0.04045
-                    else ((v + 0.055) / 1.055) ** 2.4
-                    for v in uniforms[name][:3]
-                ) + (1.0,)
-
-            def mix(label, factor, dark, light):
-                node = nodes.new("ShaderNodeMixRGB")
-                node.label = label
-                node.inputs[1].default_value = dark
-                node.inputs[2].default_value = light
-                links.new(factor, node.inputs[0])
-                return node
-
-            channels = nodes.new("ShaderNodeSeparateColor")
-            links.new(texture.outputs["Color"], channels.inputs["Color"])
-
-            sclera = mix("Sclera tint", channels.outputs["Red"], color("ScleraColorBlack"), color("ScleraColorWhite"))
-            iris = mix("Iris tint", channels.outputs["Red"], color("IrisColorBlack"), color("IrisColorWhite"))
-            pupil = mix("Pupil / iris detail", texture.outputs["Alpha"], (0, 0, 0, 1), (1, 1, 1, 1),)
-            links.new(iris.outputs[0], pupil.inputs[2])
-
-            # Preview mapping for the current eye atlas's right half
-            uv = nodes.new("ShaderNodeTexCoord")
-            offset = nodes.new("ShaderNodeVectorMath")
-            offset.operation = "SUBTRACT"
-            offset.inputs[1].default_value = (0.75, 0.5, 0.0)
-            links.new(uv.outputs["UV"], offset.inputs[0])
-
-            scale = nodes.new("ShaderNodeVectorMath")
-            scale.operation = "MULTIPLY"
-            scale.inputs[1].default_value = (2.0, 1.0, 0.0)
-            links.new(offset.outputs["Vector"], scale.inputs[0])
-
-            distance = nodes.new("ShaderNodeVectorMath")
-            distance.operation = "LENGTH"
-            links.new(scale.outputs["Vector"], distance.inputs[0])
-
-            mask = nodes.new("ShaderNodeMapRange")
-            mask.clamp = True
-            mask.inputs["From Min"].default_value = radius - 0.01
-            mask.inputs["From Max"].default_value = radius
-            mask.inputs["To Min"].default_value = 1.0
-            mask.inputs["To Max"].default_value = 0.0
-            links.new(distance.outputs["Value"], mask.inputs["Value"])
-
-            combined = mix("Eye surface", mask.outputs["Result"], (0, 0, 0, 1), (1, 1, 1, 1),)
-            links.new(sclera.outputs[0], combined.inputs[1])
-            links.new(pupil.outputs[0], combined.inputs[2])
-            links.new(combined.outputs[0], base)
-
-            sclera_roughness = 1.0 - float(uniforms["ScleraGlossiness"][0])
-            iris_roughness = 1.0 - float(uniforms["IrisGlossiness"][0])
-            rough = mix("Eye roughness", mask.outputs["Result"], (sclera_roughness,) * 3 + (1.0,), (iris_roughness,) * 3 + (1.0,),)
-            links.new(rough.outputs[0], principled.inputs["Roughness"])
-            principled.inputs["Metallic"].default_value = 0.0
+            apply_eye_preview(material, principled, extras)
 
 def size_fk_bones(objects):
     """Shorten imported root and leaf bones without moving their joints"""

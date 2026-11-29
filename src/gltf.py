@@ -305,6 +305,438 @@ def siege_to_gltf_vector(value: tuple[float, float, float]) -> tuple[float, floa
 
     return x, z, -y
 
+def _validate_mesh_part(part: MeshPartLike) -> None:
+    label = f"Part {part.uid:016X}"
+    vertex_count = len(part.vertices)
+    if vertex_count == 0:
+        raise ValueError(f"{label} has no vertices")
+    if len(part.uvs) != vertex_count:
+        raise ValueError(f"{label} has mismatched UVs")
+    if len(part.normals) != vertex_count:
+        raise ValueError(f"{label} has mismatched normals")
+    if part.tangents and len(part.tangents) != vertex_count:
+        raise ValueError(f"{label} has mismatched tangents")
+
+    if bool(part.joints) != bool(part.weights):
+        raise ValueError(f"{label} must contain both joints and weights")
+    if part.joints and len(part.joints) != vertex_count:
+        raise ValueError(f"{label} has mismatched joint indices")
+    if part.weights and len(part.weights) != vertex_count:
+        raise ValueError(f"{label} has mismatched skin weights")
+
+    binding = part.binding
+    if binding is None:
+        return
+
+    bone_count = len(binding.bone_ids)
+    if not part.joints:
+        raise ValueError(f"{label} has a binding but no joints")
+    if len(binding.inverse_bind_matrices) != bone_count:
+        raise ValueError(f"{label} has mismatched bone IDs and inverse bind matrices")
+    if binding.joint_node_matrices and len(binding.joint_node_matrices) != bone_count:
+        raise ValueError(f"{label} has mismatched joint node matrices")
+
+    if any(joint >= bone_count for joints, weights in zip(part.joints, part.weights) for joint, weight in zip(joints, weights) if weight > 0.0):
+        raise ValueError(f"{label} references a joint outside its binding table")
+
+def _write_vertex_attributes(part: MeshPartLike, prefix: str, add_accessor) -> dict[str, int]:
+    vertex_count = len(part.vertices)
+
+    def write_floats(rows, value_type, suffix, **bounds):
+        values = [value for row in rows for value in row]
+        return add_accessor(
+            pack_floats(values), target=ARRAY_BUFFER, component_type=FLOAT,
+            count=vertex_count, value_type=value_type, name=f"{prefix}_{suffix}",
+            **bounds
+        )
+
+    positions = [siege_to_gltf_vector(vertex) for vertex in part.vertices]
+    attributes = {
+        "POSITION": write_floats(
+            positions, "VEC3", "positions",
+            minimum=component_minimums(positions), maximum=component_maximums(positions)
+        ),
+        "NORMAL": write_floats(
+            (siege_to_gltf_vector(normal) for normal in part.normals), "VEC3", "normals"
+        ),
+        # mesh parser flips V, convert it back for glTF
+        "TEXCOORD_0": write_floats(((u, 1.0 - v) for u, v in part.uvs), "VEC2", "uvs")
+    }
+
+    if part.tangents:
+        tangents = ((*siege_to_gltf_vector((x, y, z)), w) for x, y, z, w in part.tangents)
+        attributes["TANGENT"] = write_floats(tangents, "VEC4", "tangents")
+
+    if not part.joints:
+        return attributes
+
+    influence_count = len(part.joints[0])
+    if influence_count not in (4, 8) or any(len(joints) != influence_count or len(weights) != influence_count for joints, weights in zip(part.joints, part.weights)):
+        raise ValueError(f"Part {part.uid:016X} has unsupported skin influence counts")
+
+    for group in range(influence_count // 4):
+        start = group * 4
+        joints = [joint for row in part.joints for joint in row[start:start + 4]]
+        attributes[f"JOINTS_{group}"] = add_accessor(
+            pack_unsigned_bytes(joints), target=ARRAY_BUFFER, component_type=UNSIGNED_BYTE,
+            count=vertex_count, value_type="VEC4", name=f"{prefix}_joints_{group}"
+        )
+        weights = (row[start:start + 4] for row in part.weights)
+        attributes[f"WEIGHTS_{group}"] = write_floats(weights, "VEC4", f"weights_{group}")
+    return attributes
+
+def _write_skin(part: MeshPartLike, prefix: str, nodes, skins, add_accessor, head_bone_ids) -> int | None:
+    binding = part.binding
+    if binding is None:
+        return None
+
+    inverse_binds = [siege_to_gltf_matrix(matrix) for matrix in binding.inverse_bind_matrices]
+    values = [value for matrix in inverse_binds for value in matrix]
+    accessor = add_accessor(
+        pack_floats(values), target=None, component_type=FLOAT,
+        count=len(inverse_binds), value_type="MAT4", name=f"{prefix}_inverse_bind_matrices"
+    )
+
+    # explicit joint matrices are already in glTF space
+    joint_matrices = binding.joint_node_matrices
+    if not joint_matrices:
+        joint_matrices = [invert_gltf_matrix(matrix) for matrix in inverse_binds]
+
+    joint_nodes = []
+    for index, (bone_id, matrix) in enumerate(zip(binding.bone_ids, joint_matrices)):
+        bone_hex = f"{bone_id:08X}"
+        bone_name = BONE_NAMES.get(bone_id, bone_hex)
+        extras = {"siegeBoneId": bone_hex}
+        if bone_id in head_bone_ids:
+            extras["siegeHeadDescendant"] = True
+
+        joint_nodes.append(len(nodes))
+        nodes.append({
+            "name": f"{prefix}_join_{index:03d}_{bone_name}",
+            "extras": extras,
+            "matrix": list(matrix)
+        })
+
+    skin_index = len(skins)
+    skins.append({
+        "name": f"{prefix}_skin",
+        "joints": joint_nodes,
+        "inverseBindMatrices": accessor,
+        "extras": {"siegeGeometryUid": f"{part.uid:016X}"}
+    })
+    return skin_index
+
+_OPAQUE_DIFFUSE_MATERIALS = {
+    # (model UID, material UID, shader UID)
+    (0x510F6B21D, 0xC0B911CA, 0x4787DF5D80), # Single doorway
+    (0x119CF4D22, 0x10B770D59, 0x3BD13B9E), # Attached phone body
+    (0x119CF4D22, 0x5604AA55D0, 0x4787DF5D80), # Attached phone shell
+    (0x53984ED15, 0x5604AA55D0, 0x4787DF5D80), # Handheld Nitro phone
+    (0x540CFA01B, 0xC0B911CA, 0x4787DF5D80), # Double-door hardware
+    (0x540CFA01B, 0x5CEE64A224, 0x99E2E5B2), # Double-door boards
+    (0x5545CBAAC, 0xC0B911CA, 0x4787DF5D80), # Window hardware
+    (0x5545CBAAC, 0x5CEE64A224, 0x99E2E5B2), # Window boards
+    (0x67B7BE27EC, 0x6885BA3B92, 0x3327005AD), # Noor
+    (0x69837CC04E, 0x6885BA3B92, 0x3327005AD), # Noor projectile
+    (0x46B1161F22, 0x671B677CF, 0x3327005AD), # Blitz
+    (0x2E78D1D7D0, 0xA251826E, 0x3327005AD), # Montagne retracted
+    (0x6175F5EF50, 0x60E0180952, 0xE09ED870), # Rauora single-door hardware
+    (0x6175F5EF52, 0x60E0180952, 0xE09ED870), # Rauora double-door hardware
+    (0x3F3936A334, 0xA251826E, 0x3327005AD), # Montagne
+    (0x59A6BD7EA9, 0x5909BEFCD3, 0x3327005AD), # Grim
+    (0x5E8C093B6C, 0x5E1104D61B, 0x3327005AD), # Deimos
+    (0x5D048D31A9, 0x5D597E1AB1, 0x4787DF5D80), # Tubarão
+}
+
+def _build_base_material(model_uid, material_id, slot, add_texture, uses_alpha, *, paired_transition):
+    color = (1.0, 1.0, 1.0, 1.0)
+    if slot.solid_color is not None:
+        color = siege_color_to_gltf(slot.solid_color)
+
+    pbr = {
+        "baseColorFactor": list(color),
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.8,
+    }
+    material = {
+        "name": f"{model_uid:016X}_SiegeMaterial_{material_id}",
+        "pbrMetallicRoughness": pbr,
+        "alphaMode": "OPAQUE",
+    }
+
+    if slot.diffuse:
+        pbr["baseColorTexture"] = {"index": add_texture(slot.diffuse)}
+        key = (model_uid, slot.material_uid, slot.shader_uid)
+        if key in _OPAQUE_DIFFUSE_MATERIALS:
+            masked = False
+        elif slot.shader_uid in ALPHA_MASK_SHADER_UIDS:
+            masked = True
+        elif slot.shader_uid in OPAQUE_SHADER_UIDS:
+            masked = False
+        else:
+            masked = uses_alpha(slot.diffuse)
+
+        if key == (0xAF48BFE3D, 0x16F5E86868, 0x3BD13B9E): # rotor motion blur
+            material["alphaMode"] = "BLEND"
+            material["doubleSided"] = True
+        elif masked:
+            material["alphaMode"] = "MASK"
+            material["alphaCutoff"] = 0.1
+            material["doubleSided"] = True
+
+    glass = slot.shader_uid in GLASS_SHADER_UIDS
+    hidden = slot.shader_uid in HIDDEN_BY_DEFAULT_SHADER_UIDS
+    if glass or hidden or paired_transition:
+        material["alphaMode"] = "BLEND"
+        material["doubleSided"] = True
+        material.pop("alphaCutoff", None)
+        if hidden:
+            pbr["baseColorFactor"][3] = 0.0
+        elif glass:
+            pbr["baseColorFactor"][3] = 0.1
+
+    if slot.normal:
+        material["normalTexture"] = {"index": add_texture(slot.normal), "scale": 1.0}
+    return material
+
+def _apply_material_approximations(material: dict, slot: MaterialTextures, extras: dict) -> None:
+    if "ExperimentalLegacyABTintV1" in extras.get("siegeShaderUniforms", {}):
+        material["name"] += "_Experimental_AB_Tint"
+        extras["siegeMaterialApproximation"] = "Source A/B colors. Approximate legacy tint blending."
+
+    if slot.shader_uid == 0x99E2C947 and slot.solid_color is not None:
+        if slot.material_uid == 0xA8715F23D:
+            material["name"] += "_Approx_Source_Color"
+            extras["siegeMaterialApproximation"] = "Source header color. Approximate multiplication with the bandana texture"
+        elif slot.material_uid in {0x995497897, 0x995497909, 0x99549791D}:
+            material["name"] += "_Approx_Source_Color"
+            extras["siegeMaterialApproximation"] = "Source A/B colors and head color. Approximate legacy tint and texture modulation."
+
+    if (slot.material_uid, slot.shader_uid, slot.diffuse) in {
+        (0x43F942F4DD, 0x3051C028, "00000043F942F4BE.png"),
+        (0x684ADFEF6B, 0x55B93242F6, "000000684ADFEF83.png"),
+    }:
+        material["alphaMode"] = "BLEND"
+        material.pop("alphaCutoff", None)
+        material["doubleSided"] = True
+        material["name"] += "_Approx_Hair_Coverage"
+        extras["siegeHairCoverageApproximationV1"] = True
+        extras["siegeMaterialApproximation"] = "Original texture alpha. Approximate hair coverage."
+
+def _write_shader_metadata(material: dict, slot: MaterialTextures) -> None:
+    extras = {}
+    if slot.material_uid is not None:
+        extras["siegeMaterialUid"] = f"{slot.material_uid:016X}"
+    if slot.shader_uid is not None:
+        extras["siegeShaderUid"] = f"{slot.shader_uid:016X}"
+    if slot.shader_uniforms:
+        extras["siegeShaderUniforms"] = {
+            name: list(values) for name, values in slot.shader_uniforms
+        }
+
+    _apply_material_approximations(material, slot, extras)
+
+    if slot.specular:
+        extras["siegePackedMaterialTexture"] = slot.specular
+    if slot.mask:
+        extras["siegeMaskTexture"] = slot.mask
+    if slot.detail_normals:
+        extras["siegeDetailNormalTextures"] = slot.detail_normals
+    if slot.shader_textures:
+        extras["siegeShaderTextures"] = dict(slot.shader_textures)
+
+    if extras:
+        material["extras"] = extras
+
+# (model UID, material UID, shader UID) -> static display alpha
+_STATIC_DISPLAY_ALPHA = {
+    (0x127FB5A224, 0x1708A1D14E, 0xE09ED870): 1.0, # Counter-defuser LCD
+    (0x127FB5A224, 0x17EE2A66B3, 0x40D7FCF0): 0.0, # Display overlay
+    (0x2A4CEB7295, 0x2EA41517D, 0xBE258F7C): 1.0, # IQ
+    (0x2A4CEB7295, 0x53328BB931, 0xE09ED870): 0.0,
+    (0x64935FA57D, 0x5CE744A9E5, 0x3327005AD): 1.0, # Thatcher
+    (0x64935FA57D, 0x64C21D7647, 0xE09ED870): 0.0,
+    (0x24F948E738, 0x257CB37667, None): 0.0, # Mozzie
+    (0x547BC75B93, 0xBE25903E, 0xE3683314): 1.0, # Pulse
+    (0x547BC75B93, 0x5842481E97, 0xE09ED870): 0.0,
+    (0x64D62E744E, 0x5CE744A9E5, 0x3327005AD): 1.0, # Solid Snake
+    (0x13D0BCD6A8, 0x67683E37D0, 0xE09ED870): 0.0, # Dokkaebi
+    (0x67B7BE27EC, 0x694AFF0888, 0x4299B60FE3): 0.0, # Noor
+    (0x67B7BE27EC, 0x6A22BCB5B9, 0x4299B60FE3): 0.0,
+    (0x67B7BE27EC, 0x6A22BCB5AB, 0x4299B60FE3): 0.0,
+    (0x5A363A3B24, 0x5A542B77DB, 0xE09ED870): 1.0, # Solis
+    (0x532A0CC9AF, 0x542BDF6BFF, 0x1E972CCA2D): 0.0, # Thunderbird
+}
+
+
+_STATIC_DISPLAY_NOTES = {
+    0x2A4CEB7295: (
+        "IQ static display approximation: blank dark screen. "
+        "Extra effect layer hidden. Live scan rendering is not reproduced."
+    ),
+    0x64935FA57D: (
+        "Thatcher static display approximation: blank dark screen. "
+        "Live scan overlay and runtime scan effects are omitted."
+    ),
+}
+
+def _apply_static_display(material: dict, model_uid: int, slot: MaterialTextures) -> None:
+    alpha = _STATIC_DISPLAY_ALPHA.get((model_uid, slot.material_uid, slot.shader_uid))
+    if alpha is None or slot.diffuse:
+        return
+
+    pbr = material["pbrMetallicRoughness"]
+    pbr["baseColorFactor"] = [0.005, 0.015, 0.03, alpha]
+    pbr["metallicFactor"] = 0.0
+    pbr["roughnessFactor"] = 0.3
+    material["alphaMode"] = "OPAQUE" if alpha else "BLEND"
+    material.pop("alphaCutoff", None)
+    material["name"] += "_Approx_Static_Display"
+    material.setdefault("extras", {})["siegeMaterialApproximation"] = _STATIC_DISPLAY_NOTES.get(model_uid, "Static gadget display approximation. Blank screen or hidden runtime overlay. Live readings and animations are not reproduced.")
+
+def _with_lens_profile(slot: MaterialTextures, alpha: float) -> MaterialTextures:
+    profile = ("ExperimentalGlassLensV1", (alpha, 0.08, 1.5))
+    return replace(slot, shader_uniforms=(*slot.shader_uniforms, profile))
+
+def _prepare_shield_material(material: dict, model_uid: int, slot: MaterialTextures):
+    uid = slot.material_uid
+    shader = slot.shader_uid
+    pbr = material["pbrMetallicRoughness"]
+    note = None
+    hide_layer = False
+
+    if (uid, shader) == (0x6A9F01154, 0x3BD13B9E) and slot.diffuse and model_uid in {
+        0x3F3936A334, 0x2E78D1D7D0, 0x46B1161F22, 0x60C4EE7E3B, 0x5DB5BC2B2A,
+    }:
+        # scratch decal uses texture alpha
+        material["alphaMode"] = "BLEND"
+        material.pop("alphaCutoff", None)
+
+    if model_uid in {0x60C4EE7E3B, 0x5DB5BC2B2A} and shader == 0x83A0CD9B3 and uid in {
+        0x2B225339E, 0x2B22533AA, 0x2B22533B6, 0x2B22533C2, 0x2B22533CE,
+    }:
+        material["name"] += "_Approx_Undamaged_Shield"
+        note = (
+            "Static undamaged shield approximation. Source glass texture "
+            "format is unsupported. Neutral tinted pane. Overlapping "
+            "damage states hidden."
+        )
+        if (model_uid, uid) == (0x60C4EE7E3B, 0x2B225339E):
+            pbr["baseColorFactor"] = [0.65, 0.8, 0.88, 0.18]
+            slot = _with_lens_profile(slot, 0.18)
+        else:
+            hide_layer = True
+    elif (model_uid, uid, shader) == (0x5DB5BC2B2A, 0x65669876F, 0x3BD13B9E):
+        hide_layer = True
+        note = "Static undamaged shield approximation. Impact overlay hidden."
+    elif (model_uid, uid, shader) == (0x5DB5BC2B2A, 0x62FCA06100, 0x3BD13B9E):
+        slot = _with_lens_profile(slot, 0.18)
+        material["name"] += "_Approx_Undamaged_Shield"
+        note = (
+            "Static undamaged Blackbear shield approximation. "
+            "Source pan tint retained. Coverage, roughness and IOR "
+            "approximated. Overlapping damage states hidden."
+        )
+    elif model_uid == 0x55DC2F2157 and shader == 0x83A0CD9B3 and uid in {
+        0x5481EA7080, 0x5481EA7081, 0x5481EA7086,
+        0x5481EA7084, 0x5481EA7083, 0x5481EA7085,
+    }:
+        hide_layer = True
+        material["name"] += "_Approx_Undamaged_Shield"
+        note = (
+            "Static undamaged Osa shield approximation. Overlapping "
+            "damage layers hidden. Runtime damage progression is not reproduced."
+        )
+    elif model_uid == 0x55DC2F2157 and shader == 0x3327005AD and uid in {
+        0x54469B20F4, 0x54469B20C5, 0x54469B21D4,
+    }:
+        slot = _with_lens_profile(slot, 0.22)
+        material["name"] += "_Approx_Tinted_Shield_Glass"
+        note = (
+            "Osa shield glass approximation. Source green tint retained. "
+            "Coverage, Roughness and IOR approximated. Runtime damage "
+            "progression is not reproduced."
+        )
+
+    if hide_layer:
+        pbr["baseColorFactor"][3] = 0.0
+        material["alphaMode"] = "BLEND"
+        material.pop("alphaCutoff", None)
+    return slot, note
+
+def _apply_gadget_surface(material: dict, model_uid: int, slot: MaterialTextures) -> None:
+    key = (model_uid, slot.material_uid, slot.shader_uid)
+    if model_uid == 0x532A0CC9AF:
+        note = (
+            "Kona Station static approximation. The Runtime healing "
+            "cross projection is hidden. Live projection and "
+            "animation is not reproduced."
+        )
+    elif key in {
+        (0x119CF4D22, 0x9A551FC1, 0x40D7FCF0),
+        (0x53984ED15, 0x9A551FC1, 0x40D7FCF0),
+    }:
+        material["pbrMetallicRoughness"]["baseColorFactor"][3] = 0.0
+        material["alphaMode"] = "BLEND"
+        material.pop("alphaCutoff", None)
+        note = "Static Nitro cell phone display. The underlying atlas supplies the LCD artwork."
+    elif key == (0x573DBEB520, 0x557222D2AA, 0xE09ED870):
+        material["pbrMetallicRoughness"]["baseColorFactor"][3] = 0.0
+        material["alphaMode"] = "BLEND"
+        material.pop("alphaCutoff", None)
+        material["name"] += "_Approx_Inactive_Overlay"
+        note = (
+            "Static inactive Razorbloom approximation. Runtime activation "
+            "overlay hidden. Activation lighting is not reproduced."
+        )
+    elif key in {
+        (0x233A0B4871, 0x8ABBDCFD2, 0x3327005AD),
+        (0x2FF67F4533, 0x8ABBDCFBF, 0x3327005AD),
+    }:
+        material["name"] += "_Approx_Bolt_UV"
+        note = (
+            "Capitao bolt UV approximation. Source textures use a vertical "
+            "UV flip. The exact game UV transformation has not been recovered."
+        )
+    else:
+        return
+    material.setdefault("extras", {})["siegeMaterialApproximation"] = note
+
+def _apply_gadget_optics(material: dict, model_uid: int, slot: MaterialTextures) -> None:
+    slot, shield_note = _prepare_shield_material(material, model_uid, slot)
+    apply_optical_preview(material, slot)
+
+    if model_uid == 0x24F948E738 and slot.shader_uid is None and slot.material_uid in {
+        0x36D604A6, 0x257CB37667,
+    }:
+        note = "Source sight definitions unavailable. Neutral thin-glass lens approximation."
+        material["name"] += "_Approx_Sight"
+        extras = material.setdefault("extras", {})
+        extras["siegeMaterialApproximation"] = note
+        if slot.material_uid == 0x36D604A6:
+            extras["siegeOpticalApproximation"] = note
+
+    if shield_note is not None:
+        extras = material.setdefault("extras", {})
+        extras["siegeMaterialApproximation"] = shield_note
+        if "siegeGlassPreviewV1" in extras:
+            extras["siegeOpticalApproximation"] = shield_note
+
+def _set_glass_base_texture(material, slot, output_directory, texture_cache, add_texture):
+    extras = material.get("extras", {})
+    if "siegeGlassPreviewV1" not in extras or not slot.diffuse:
+        return
+
+    # Other slots may still use the alpha channel from the original texture
+    source_path = output_directory / slot.diffuse
+    glass_filename = source_path.stem + "_glass_rgb.png"
+    if glass_filename not in texture_cache:
+        with Image.open(source_path) as source_image:
+            source_image.convert("RGB").save(output_directory / glass_filename)
+
+    extras["siegeGlassSourceBaseColor"] = slot.diffuse
+    material["pbrMetallicRoughness"]["baseColorTexture"] = {"index": add_texture(glass_filename)}
+
 def write_gltf(model_uid: int, parts: Iterable[MeshPartLike], output_directory: str | Path, *, diffuse: str | None = None, normal: str | None = None, specular: str | None = None, material_textures: Sequence[MaterialTextures] | None = None, skeletons=None, head_bone_ids=()) -> Path:
     """Write a multi-part glTF using external PNG textures"""
 
@@ -351,153 +783,18 @@ def write_gltf(model_uid: int, parts: Iterable[MeshPartLike], output_directory: 
         return index
 
     for part in parts:
-        if not part.vertices:
-            raise ValueError(f"Part {part.uid:016X} has no vertices")
-
-        if len(part.uvs) != len(part.vertices):
-            raise ValueError(f"Part {part.uid:016X} has mismatched UVs")
-
-        if len(part.normals) != len(part.vertices):
-            raise ValueError(f"Part {part.uid:016X} has mismatched normals")
-
-        if part.tangents and len(part.tangents) != len(part.vertices):
-            raise ValueError(f"Part {part.uid:016X} has mismatched tangents")
-
-        if bool(part.joints) != bool(part.weights):
-            raise ValueError(f"Part {part.uid:016X} must contain both joints and weights")
-
-        if part.joints and len(part.joints) != len(part.vertices):
-            raise ValueError(f"Part {part.uid:016X} has mismatched joint indices")
-
-        if part.weights and len(part.weights) != len(part.vertices):
-            raise ValueError(f"Part {part.uid:016X} has mismatched skin weights")
-
-        binding = part.binding
-
-        if binding is not None:
-            if not part.joints:
-                raise ValueError(f"Part {part.uid:016X} has a binding but no joints")
-
-            if len(binding.bone_ids) != len(binding.inverse_bind_matrices):
-                raise ValueError(f"Part {part.uid:016X} has mismatched bone IDs and inverse bind matrices")
-
-            if binding.joint_node_matrices and len(binding.joint_node_matrices) != len(binding.bone_ids):
-                raise ValueError(f"Part {part.uid:016X} has mismatched joint node matrices")
-
-            used_joints = [
-                joint
-                for vertex_joints, vertex_weights in zip(part.joints, part.weights)
-                for joint, weight in zip(vertex_joints, vertex_weights)
-                if weight > 0.0
-            ]
-
-            if used_joints and max(used_joints) >= len(binding.bone_ids):
-                raise ValueError(f"Part {part.uid:016X} references a joint outside its binding table")
-
-        converted_vertices = [
-            siege_to_gltf_vector(vertex)
-            for vertex in part.vertices
-        ]
-
-        converted_normals = [
-            siege_to_gltf_vector(normal)
-            for normal in part.normals
-        ]
-
-        converted_tangents = [
-            (
-                *siege_to_gltf_vector(
-                    (
-                        tangent[0],
-                        tangent[1],
-                        tangent[2]
-                    )
-                ),
-                tangent[3]
-            )
-            for tangent in part.tangents
-        ]
-
-        positions = [
-            component
-            for vertex in converted_vertices
-            for component in vertex
-        ]
-
-        normals = [
-            component
-            for normal_value in converted_normals
-            for component in normal_value
-        ]
-
-        tangents = [
-            component
-            for tangent in converted_tangents
-            for component in tangent
-        ]
-
-        # The mesh parser flips Siege UVs vertically.
-        # Convert them for glTF's upper-left texture origin
-        texture_coordinates = [
-            component
-            for u, v in part.uvs
-            for component in (u, 1.0 - v)
-        ]
+        _validate_mesh_part(part)
 
         island_groups = [
-            (
-                island.material_id,
-                island.faces
-            )
+            (island.material_id, island.faces)
             for island in part.islands
             if island.faces
         ]
-
         if not island_groups:
             raise ValueError(f"Part {part.uid:016X} has no material islands")
 
         prefix = f"part_{part.uid:016X}"
-
-        position_accessor = add_accessor(pack_floats(positions), target=ARRAY_BUFFER, component_type=FLOAT, count=len(part.vertices), value_type="VEC3", name=f"{prefix}_positions", minimum=component_minimums(converted_vertices), maximum=component_maximums(converted_vertices))
-        normal_accessor = add_accessor(pack_floats(normals), target=ARRAY_BUFFER, component_type=FLOAT, count=len(part.normals), value_type="VEC3", name=f"{prefix}_normals")
-        uv_accessor = add_accessor(pack_floats(texture_coordinates), target=ARRAY_BUFFER, component_type=FLOAT, count=len(part.uvs), value_type="VEC2", name=f"{prefix}_uvs")
-        tangent_accessor = None
-        skin_attributes = {}
-
-        if converted_tangents:
-            tangent_accessor = add_accessor(pack_floats(tangents), target=ARRAY_BUFFER, component_type=FLOAT, count=len(converted_tangents), value_type="VEC4", name=f"{prefix}_tangents")
-
-        if part.joints:
-            influence_count = len(part.joints[0])
-            if influence_count not in (4, 8) or any(len(j) != influence_count or len(w) != influence_count for j, w in zip(part.joints, part.weights)):
-                raise ValueError(f"Part {part.uid:016X} has unsupported skin influence counts")
-
-            for group in range(influence_count // 4):
-                start = group * 4
-                joints = [
-                    value for values in part.joints
-                    for value in values[start:start + 4]
-                ]
-                weights = [
-                    value for values in part.weights
-                    for value in values[start:start + 4]
-                ]
-                skin_attributes[f"JOINTS_{group}"] = add_accessor(
-                    pack_unsigned_bytes(joints),
-                    target=ARRAY_BUFFER,
-                    component_type=UNSIGNED_BYTE,
-                    count=len(part.joints),
-                    value_type="VEC4",
-                    name=f"{prefix}_joints_{group}"
-                )
-                skin_attributes[f"WEIGHTS_{group}"] = add_accessor(
-                    pack_floats(weights),
-                    target=ARRAY_BUFFER,
-                    component_type=FLOAT,
-                    count=len(part.weights),
-                    value_type="VEC4",
-                    name=f"{prefix}_weights_{group}"
-                )
+        vertex_attributes = _write_vertex_attributes(part, prefix, add_accessor)
 
         primitives = []
         alpha_accessor = None
@@ -547,15 +844,7 @@ def write_gltf(model_uid: int, parts: Iterable[MeshPartLike], output_directory: 
             primitives.append(
                 {
                     "attributes": {
-                        "POSITION": position_accessor,
-                        "NORMAL": normal_accessor,
-                        "TEXCOORD_0": uv_accessor,
-                        **(
-                            {"TANGENT": tangent_accessor}
-                            if tangent_accessor is not None
-                            else {}
-                        ),
-                        **skin_attributes,
+                        **vertex_attributes,
                         **color_attributes
                     },
                     "indices": index_accessor,
@@ -574,66 +863,7 @@ def write_gltf(model_uid: int, parts: Iterable[MeshPartLike], output_directory: 
             }
         )
 
-        skin_index = None
-
-        if binding is not None:
-            converted_inverse_bind_matrices = tuple(
-                siege_to_gltf_matrix(matrix)
-                for matrix in binding.inverse_bind_matrices
-            )
-
-            inverse_bind_values = [
-                value
-                for matrix in converted_inverse_bind_matrices
-                for value in matrix
-            ]
-
-            inverse_bind_accessor = add_accessor(pack_floats(inverse_bind_values), target=None, component_type=FLOAT, count=len(converted_inverse_bind_matrices), value_type="MAT4", name=f"{prefix}_inverse_bind_matrices")
-
-            joint_node_matrices = (
-                tuple(
-                    tuple(matrix)
-                    for matrix in binding.joint_node_matrices
-                )
-                if binding.joint_node_matrices
-                else tuple(
-                    invert_gltf_matrix(inverse_bind_matrix)
-                    for inverse_bind_matrix in converted_inverse_bind_matrices
-                )
-            )
-
-            joint_nodes = []
-
-            for bone_index, (bone_id, joint_node_matrix) in enumerate(zip(binding.bone_ids, joint_node_matrices)):
-                joint_nodes.append(len(nodes))
-
-                nodes.append(
-                    {
-                        "name": f"{prefix}_join_{bone_index:03d}_{BONE_NAMES.get(bone_id, f'{bone_id:08X}')}",
-                        "extras": {
-                            "siegeBoneId": f"{bone_id:08X}",
-                            **(
-                                {"siegeHeadDescendant": True}
-                                if bone_id in head_bone_ids
-                                else {}
-                            ),
-                        },
-                        "matrix": list(joint_node_matrix)
-                    }
-                )
-
-            skin_index = len(skins)
-
-            skins.append(
-                {
-                    "name": f"{prefix}_skin",
-                    "joints": joint_nodes,
-                    "inverseBindMatrices": inverse_bind_accessor,
-                    "extras": {
-                        "siegeGeometryUid": f"{part.uid:016X}"
-                    }
-                }
-            )
+        skin_index = _write_skin(part, prefix, nodes, skins, add_accessor, head_bone_ids)
 
         mesh_node = {
             "name": prefix,
@@ -642,6 +872,10 @@ def write_gltf(model_uid: int, parts: Iterable[MeshPartLike], output_directory: 
 
         if skin_index is not None:
             mesh_node["skin"] = skin_index
+        elif model_uid in {0x5545CBAAC, 0x540CFA01B}:
+            # stand static wooden barricades upright about their mounting point
+            half_sqrt = math.sqrt(0.5)
+            mesh_node["rotation"] = [half_sqrt, 0.0, 0.0, half_sqrt]
 
         nodes.append(mesh_node)
 
@@ -709,80 +943,15 @@ def write_gltf(model_uid: int, parts: Iterable[MeshPartLike], output_directory: 
             slot_textures = fallback_textures
 
         if model_uid == 0x000000156B734198 and slot_textures.material_uid == 0x00000001134CB4E0 and slot_textures.shader_uid == 0x000000003BD13B9E:
-            slot_textures = replace(
-                slot_textures,
-                shader_uniforms=(
-                    *slot_textures.shader_uniforms,
-                    ("ExperimentalGlassLensV1", (0.60, 0.08, 1.5))
-                )
-            )
+            slot_textures = _with_lens_profile(slot_textures, 0.60)
 
-        pbr = {
-            "baseColorFactor": list(
-                siege_color_to_gltf(slot_textures.solid_color)
-                if slot_textures.solid_color is not None
-                else (
-                    1.0,
-                    1.0,
-                    1.0,
-                    1.0
-                )
-            ),
-            "metallicFactor": 0.0,
-            "roughnessFactor": 0.8
-        }
-
-        material = {
-            "name": f"{model_uid:016X}_SiegeMaterial_{material_id}",
-            "pbrMetallicRoughness": pbr,
-            "alphaMode": "OPAQUE"
-        }
-
-        if slot_textures.diffuse:
-            pbr["baseColorTexture"] = {
-                "index": add_texture(slot_textures.diffuse)
-            }
-
-            if slot_textures.shader_uid in ALPHA_MASK_SHADER_UIDS:
-                alpha_mask = True
-            elif slot_textures.shader_uid in OPAQUE_SHADER_UIDS:
-                alpha_mask = False
-            else:
-                alpha_mask = uses_alpha(slot_textures.diffuse)
-
-            if alpha_mask:
-                material["alphaMode"] = "MASK"
-                material["alphaCutoff"] = 0.1
-                material["doubleSided"] = True
-
-        if slot_textures.shader_uid in GLASS_SHADER_UIDS:
-            material["alphaMode"] = "BLEND"
-            material["doubleSided"] = True
-            material.pop("alphaCutoff", None)
-            pbr["baseColorFactor"][3] = 0.1
-
-        if slot_textures.shader_uid in HIDDEN_BY_DEFAULT_SHADER_UIDS:
-            material["alphaMode"] = "BLEND"
-            material["doubleSided"] = True
-            material.pop("alphaCutoff", None)
-            pbr["baseColorFactor"][3] = 0.0
-
-        paired_transition_base = (
+        paired_transition = (
             material_textures is not None
             and 0 < material_id < len(material_textures)
             and material_textures[material_id - 1].shader_uid in HIDDEN_BY_DEFAULT_SHADER_UIDS
         )
-
-        if paired_transition_base:
-            material["alphaMode"] = "BLEND"
-            material["doubleSided"] = True
-            material.pop("alphaCutoff", None)
-
-        if slot_textures.normal:
-            material["normalTexture"] = {
-                "index": add_texture(slot_textures.normal),
-                "scale": 1.0
-            }
+        material = _build_base_material(model_uid, material_id, slot_textures, add_texture, uses_alpha, paired_transition=paired_transition)
+        pbr = material["pbrMetallicRoughness"]
 
         if slot_textures.material_uid == 0x00000001134CB4E0 and slot_textures.shader_uid == 0x000000003BD13B9E and slot_textures.diffuse == "0000000C9C9CCB4F.png":
             # Ace headlamp lens: use its low, nonzero texture alpha.
@@ -791,82 +960,11 @@ def write_gltf(model_uid: int, parts: Iterable[MeshPartLike], output_directory: 
             material.pop("alphaCutoff", None)
             pbr["baseColorFactor"][3] = 1.0
 
-        extras = {}
-
-        if slot_textures.material_uid is not None:
-            extras["siegeMaterialUid"] = f"{slot_textures.material_uid:016X}"
-
-        if slot_textures.shader_uid is not None:
-            extras["siegeShaderUid"] = f"{slot_textures.shader_uid:016X}"
-
-        if slot_textures.shader_uniforms:
-            extras["siegeShaderUniforms"] = {
-                name: list(values)
-                for name, values in slot_textures.shader_uniforms
-            }
-
-        if "ExperimentalLegacyABTintV1" in extras.get("siegeShaderUniforms", {}):
-            material["name"] += "_Experimental_AB_Tint"
-            extras["siegeMaterialApproximation"] = (
-                "Source A/B colors. Approximate legacy tint blending."
-            )
-
-        if slot_textures.material_uid == 0x0000000A8715F23D and slot_textures.shader_uid == 0x0000000099E2C947 and slot_textures.solid_color is not None:
-            material["name"] += "_Approx_Source_Color"
-            extras["siegeMaterialApproximation"] = ("Source header color. Approximate multiplication with the bandana texture")
-
-        if slot_textures.shader_uid == 0x0000000099E2C947 and slot_textures.material_uid in {0x0000000995497897, 0x0000000995497909, 0x000000099549791D} and slot_textures.solid_color is not None:
-            material["name"] += "_Approx_Source_Color"
-            extras["siegeMaterialApproximation"] = (
-                "Source A/B colors and head color. Approximate legacy tint and texture modulation."
-            )
-
-        if (slot_textures.material_uid, slot_textures.shader_uid, slot_textures.diffuse) in {
-            (0x00000043F942F4DD, 0x000000003051C028, "00000043F942F4BE.png"),
-            (0x000000684ADFEF6B, 0x00000055B93242F6, "000000684ADFEF83.png")
-        }:
-            material["alphaMode"] = "BLEND"
-            material.pop("alphaCutoff", None)
-            material["doubleSided"] = True
-            material["name"] += "_Approx_Hair_Coverage"
-            extras["siegeHairCoverageApproximationV1"] = True
-            extras["siegeMaterialApproximation"] = (
-                "Original texture alpha. Approximate hair coverage."
-            )
-
-        if slot_textures.specular:
-            extras["siegePackedMaterialTexture"] = slot_textures.specular
-
-        if slot_textures.mask:
-            extras["siegeMaskTexture"] = slot_textures.mask
-
-        if slot_textures.detail_normals:
-            extras["siegeDetailNormalTextures"] = slot_textures.detail_normals
-
-        if slot_textures.shader_textures:
-            extras["siegeShaderTextures"] = {
-                binding: filename
-                for binding, filename in slot_textures.shader_textures
-            }
-
-        if extras:
-            material["extras"] = extras
-
-        apply_optical_preview(material, slot_textures)
-        if "siegeGlassPreviewV1" in material.get("extras", {}) and slot_textures.diffuse:
-            # Atlas alpha may encode selectors rather than  transparency
-            # Preserve the original texture for the other material slots
-            source_path = output_directory / slot_textures.diffuse
-            glass_filename = source_path.stem + "_glass_rgb.png"
-
-            if glass_filename not in texture_cache:
-                with Image.open(source_path) as source_image:
-                    source_image.convert("RGB").save(output_directory / glass_filename)
-
-            material["extras"]["siegeGlassSourceBaseColor"] = slot_textures.diffuse
-            pbr["baseColorTexture"] = {
-                "index": add_texture(glass_filename)
-            }
+        _write_shader_metadata(material, slot_textures)
+        _apply_static_display(material, model_uid, slot_textures)
+        _apply_gadget_surface(material, model_uid, slot_textures)
+        _apply_gadget_optics(material, model_uid, slot_textures)
+        _set_glass_base_texture(material, slot_textures, output_directory, texture_cache, add_texture)
         materials.append(material)
 
     document = {
@@ -912,6 +1010,17 @@ def write_gltf(model_uid: int, parts: Iterable[MeshPartLike], output_directory: 
     from src.skeleton import apply_skeleton_hierachy
 
     apply_skeleton_hierachy(document, skeletons)
+
+    if model_uid == 0x614D71100B:
+        scene = document["scenes"][document["scene"]]
+        half_sqrt = math.sqrt(0.5)
+        root = {
+            "name": "Wall mounting frame",
+            "rotation": [half_sqrt, 0.0, 0.0, half_sqrt],
+            "children": scene["nodes"],
+        }
+        scene["nodes"] = [len(nodes)]
+        nodes.append(root)
 
     binary_path.write_bytes(binary.data)
 

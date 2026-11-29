@@ -42,8 +42,6 @@ from src.parser import (
 )
 from src.texture import save_png
 
-# Fuck me, I hate this - Aiden
-# Brother what - Shadow
 COMPILED_MESH_OBJ = 0xABEB2DFB
 
 TEXTURE_TYPES = {
@@ -359,8 +357,9 @@ def align_holster_root(payload, offset, bindings, matrix):
     ]
     if not hosts:
         return matrix
-    if len(hosts) != 1:
-        raise ValueError("Ambiguous holster body root")
+    # Several meshes can share the same root. Only differing poses are ambiguous
+    if any(not all(math.isfinite(value) for value in pose) or any(abs(a - b) > 1e-5 for a, b in zip(hosts[0], pose)) for pose in hosts):
+        raise ValueError("Conflicting holster body root poses")
 
     if offset + 86 > len(payload) or payload[offset + 9] != 0:
         raise ValueError("Truncated holster root pose")
@@ -461,6 +460,13 @@ def resolve_static_attachment_bindings(payload, bindings):
         if binding.joint_node_matrices:
             continue
 
+        # IQ's display overlay already shares the hinged screen's bind frame
+        if geometry_uid == 0x00000053328BB994:
+            host = bindings.get(0x000000053984ECD5)
+            if binding.bone_ids != (0xA4488574,) or host is None or host.bone_ids != (0xA4488574, 0xB6C65665) or not all(math.isfinite(a) and math.isfinite(b) and abs(a - b) <= 1e-5 for a, b in zip(_default_joint_node_matrices(binding)[0], _default_joint_node_matrices(host)[0])):
+                raise ValueError("IQ display attachment bind frame changed")
+            continue
+
         skeleton_starts = []
         for offset in range(len(blob) - 24):
             length, container = struct.unpack_from("<HH", blob, offset)
@@ -515,7 +521,67 @@ def resolve_static_attachment_bindings(payload, bindings):
 
         if poses:
             resolved[geometry_uid] = replace(binding, joint_node_matrices=(poses[0],))
-    return resolve_holster_binding(payload, resolved)
+    return resolve_doc_stim_binding(payload, resolve_holster_binding(payload, resolved),)
+
+def resolve_doc_stim_binding(payload, bindings):
+    """Place inspected gadget ammunition using its package-owned skeleton"""
+    from src.skeleton import read_skeleton_parents
+
+    root_id = 0xB6C65665
+    attachments = (
+        # Mozzie loaded round, using its recorded source skeleton pose
+        (0x278FADDBAE, 0x278FADDBCA, 0x50693F0B, (root_id,)),
+        # Guest geometry, host geometry, bone, expected parent chain
+        (0x053984EC3C, 0x053984ECF8, 0x857FE71D, (0x80643B9A, root_id)),
+        (0x0522EE352F, 0x0522EE352E, 0x857FE71D, (root_id,)),
+        (0x053984EC3C, 0x0E6DD56BED, 0x857FE71D, (root_id,)),
+        (0x4164448959, 0x3F6D411222, 0x1F343CDB, (root_id,)),
+        (0x690524BB81, 0x6885BA73FA, 0x2F83C15C, (0x05C98727, 0x3077B0AA, root_id)),
+        (0x690524BB88, 0x6885BA73FA, 0xB68A90E6, (0x05C98727, 0x3077B0AA, root_id)),
+    )
+    resolved = dict(bindings)
+    graphs = None
+
+    for geometry_uid, host_uid, bone_id, parents in attachments:
+        binding = bindings.get(geometry_uid)
+        host = bindings.get(host_uid)
+        if binding is None or host is None or binding.joint_node_matrices:
+            continue
+        if binding.bone_ids != (bone_id,) or root_id not in host.bone_ids:
+            raise ValueError("Gadget projectile attachment binding changed")
+
+        if graphs is None:
+            graphs = read_skeleton_parents(payload)
+        chain = (bone_id, *parents)
+        matches = [
+            graph for graph in graphs
+            if root_id in graph and graph[root_id] is None
+            and all(graph.get(child) == parent for child, parent in zip(chain, chain[1:]))
+        ]
+        if len(matches) != 1:
+            raise ValueError("Gadget projectile skeleton attachment changed")
+
+        signature = struct.pack("<II", 0x71EDFDE3, bone_id)
+        offset = payload.find(signature)
+        if offset < 0 or payload.find(signature, offset + 1) >= 0:
+            raise ValueError("Missing or ambiguous gadget projectile pose")
+        if offset + 94 > len(payload):
+            raise ValueError("Truncated gadget projectile pose")
+        if payload[offset + 8] != 2 or payload[offset + 17] != 0:
+            raise ValueError("Unsupported gadget projectile parent record")
+
+        marker, zero, kind = struct.unpack_from("<III", payload, offset + 18)
+        if (marker & 0xFFFF0000) != 0xFBF80000 or zero or kind != 0x8D37C90B:
+            raise ValueError("Unsupported gadget projectile pose layout")
+
+        values = struct.unpack_from("<16f", payload, offset + 30)
+        if not all(math.isfinite(value) for value in values) or values[3] != 0.0 or values[11] != 0.0 or abs(sum(value * value for value in values[4:8]) - 1.0) > 0.001:
+            raise ValueError("Invalid gadget projectile skeleton transform")
+
+        matrix = _pose_to_gltf_matrix(BoneTransform(bone_id, values[:3], values[4:8]))
+        matrix = align_holster_root(payload, offset, bindings, matrix)
+        resolved[geometry_uid] = replace(binding, joint_node_matrices=(matrix,))
+    return resolved
 
 def resolve_fitted_head_frames(bindings):
     """Align inspected fitted head parts using their src bind frames"""
@@ -619,8 +685,15 @@ def operator_model_jobs(operator, database):
     from src.database import load_asset_index
     from src.depgraph import load_depgraph
     from src.metadata import parse_file_metadata
+    from src.environment import EnvironmentAsset
+    from src.gadgets import Gadget
 
-    parts = (("body", operator.body), ("head", operator.head))
+    if isinstance(operator, EnvironmentAsset):
+        return [("environment", operator.uid)]
+
+    parts = (("gadget", operator),) if isinstance(operator, Gadget) else (
+        ("body", operator.body), ("head", operator.head),
+    )
 
     for label, part in parts:
         if not part.model_groups or not part.model_groups[0]:
@@ -1136,56 +1209,654 @@ def resolve_export_material_textures(texture_sets: Iterable[MaterialTextureSet],
         for texture_set in texture_sets
     )
 
-def export_model(model_uid: int, children: Mapping[int, Iterable[int]], index: AssetIndex, output_directory: str | Path) -> ModelExportResult:
-    """Export every geometry child and linked decodable texture"""
+def read_gadget_animation_endpoint(payload, clip_uid, allow_event=False):
+    """Read the final skeletal samples of the inspected gadget clips"""
+    signature = struct.pack("<IQI", 0x47B2697D, clip_uid, 0x47B2697D)
+    offset = payload.find(signature)
+    if offset < 0 or payload.find(signature, offset + 1) >= 0:
+        raise ValueError("Missing or ambiguous gadget animation")
 
+    marker = struct.pack("<I", 0x6FC3B59D)
+    first = payload.find(marker, offset + 12)
+    if first < offset + 24:
+        raise ValueError("Missing gadget animation channel directory")
+
+    count = struct.unpack_from("<I", payload, first - 12)[0]
+    if not 1 <= count <= 256:
+        raise ValueError("Invalid gadget animation channel count")
+
+    bones = []
+    for index in range(count):
+        entry = first + index * 16
+        if payload[entry:entry + 4] != marker or entry + 16 > len(payload):
+            raise ValueError("Gadget animation channel directory changed")
+        bones.append(struct.unpack_from("<I", payload, entry + 4)[0])
+
+    cursor = first + (count - 1) * 16 + 51
+    channels = {}
+    for track_index, bone in enumerate(bones):
+        if cursor + 13 > len(payload):
+            raise ValueError("Truncated gadget animation track")
+        kind = payload[cursor]
+        size, frames, keys = struct.unpack_from("<III", payload, cursor + 1)
+
+        if clip_uid == 0x10B3D0958 and bone == 0xFFFFFFD0:
+            if track_index != len(bones) - 1 or (kind, size, frames, keys) != (15, 7, 2, 2):
+                raise ValueError("Defuser idle event layout changed")
+            break
+
+        # Zero ends with a gameplay event channel not a skeletal transform
+        if allow_event and bone == 0xFFFFFFD0 and kind == 15 and track_index == len(bones) - 1:
+            if (size, frames, keys) != (13, 5, 5):
+                raise ValueError("Zero animation event layout changed")
+            break
+
+        if clip_uid == 0x3DC5E15D8E and bone == 0xFFFFFFC0 and kind == 36 and track_index == len(bones) - 1:
+            if (size, frames, keys) != (24, 2, 2) or cursor + 29 > len(payload):
+                raise ValueError("Ace animation control channel changed")
+            break
+
+        if kind not in (2, 5) or not 1 <= keys <= frames <= 65535:
+            raise ValueError("Unsupported gadget animation track")
+        width = 4 if kind == 2 else 3
+        indexed = 1 < keys < frames
+        index_bytes = frames if indexed else 0
+        alignment = 16 if kind == 2 else 4
+        expected_size = (
+            16
+            + (((frames + alignment - 1) & -alignment) if indexed else 0)
+            + keys * width * 4
+        )
+        if size != expected_size or (indexed and keys > 256):
+            raise ValueError("Unsupported gadget animation track encoding")
+
+        values_start = cursor + 13 + index_bytes
+        end = values_start + keys * width * 4
+        if end > len(payload):
+            raise ValueError("Truncated gadget animation samples")
+        key = payload[cursor + 13 + frames - 1] if indexed else keys - 1
+        if key >= keys:
+            raise ValueError("Invalid gadget animation key index")
+
+        values = struct.unpack_from(
+            "<" + str(width) + "f",
+            payload,
+            values_start + key * width * 4
+        )
+        if not all(math.isfinite(x) for x in values) or (kind == 2 and abs(sum(x * x for x in values) - 1.0) > 0.001):
+            raise ValueError("Invalid gadget animation endpoint")
+        if kind in channels.setdefault(bone, {}):
+            raise ValueError("Duplicate gadget animation bone channel")
+
+        channels[bone][kind] = values
+        cursor = end
+    return channels
+
+@dataclass(frozen=True)
+class _GadgetPose:
+    clip_uid: int
+    geometry_uids: tuple[int, ...]
+    allow_event: bool = False
+    allow_source_root: bool = False
+    display_upright: bool = False
+
+_GADGET_POSES = {
+    0x10B3D0958: _GadgetPose(0x10B3D0958, (0x51190D3C8,)), # Open defuser
+    0x510F6B21D: _GadgetPose(0x4DDA375, (0x510F6B21D,), allow_source_root=True, display_upright=True,), # Single wooden doorway
+    0x3B6B1B84DD: _GadgetPose(0x3DC5E15D8E, (0x3D9BF49AF8,)), # Ace, unfolded
+    0x40705E87F8: _GadgetPose(0x42ED5203F2, (0x3D9BF75BAC,), allow_event=True), # Zero
+    0x27EFAE1DD9: _GadgetPose(0x28A87C1A0F, (0x23AEC3C7AD,), allow_source_root=True), # Gridlock
+    0x2E78D1D7D0: _GadgetPose(0xCFD4AB08, (0x53984ECCB, 0x7FE537C85)), # Montagne, retracted
+    0x6175F5EF50: _GadgetPose(0x6191BBAF54, (0x6146089EDC,), display_upright=True), # Rauora, single
+    0x6175F5EF52: _GadgetPose(0x6191BB24AF, (0x6146089EDC,), display_upright=True), # Rauora, double
+}
+
+def _read_gadget_bone_matrix(payload: bytes, bone: int, *, is_root: bool) -> tuple[float, ...]:
+    signature = struct.pack("<II", 0x71EDFDE3, bone)
+    kind = 3 if is_root else 2
+    match = None
+    offset = payload.find(signature)
+    while offset >= 0:
+        if offset + 8 < len(payload) and payload[offset + 8] == kind:
+            if match is not None:
+                raise ValueError("Missing or ambiguous gadget state bone")
+            match = offset
+        offset = payload.find(signature, offset + 1)
+
+    if match is None:
+        raise ValueError("Missing or ambiguous gadget state bone")
+
+    pose_offset = match + (22 if is_root else 30)
+    if pose_offset + 64 > len(payload):
+        raise ValueError("Gadget state bone layout changed")
+
+    tag, reserved, pose_type = struct.unpack_from("<III", payload, pose_offset - 12)
+    if (tag & 0xFFFF0000) != 0xFBF80000 or reserved != 0 or pose_type != 0x8D37C90B:
+        raise ValueError("Unsupported gadget state bone pose")
+
+    values = struct.unpack_from("<16f", payload, pose_offset)
+    rotation = values[4:8]
+    if not all(math.isfinite(value) for value in values) or abs(sum(q * q for q in rotation) -  1.0) > 0.001:
+        raise ValueError("Invalid gadget state bone pose")
+
+    return _pose_to_gltf_matrix(BoneTransform(bone, values[:3], rotation))
+
+def _gadget_local_pose(graph, source, channels):
+    local = {}
+    for bone, parent in graph.items():
+        matrix = source[bone]
+        if parent is not None:
+            matrix = _gltf_multiply(invert_gltf_matrix(source[parent]), matrix)
+
+        channel = channels.get(bone, {})
+        if 2 in channel:
+            # rotation keys use Siege coordinates including their translation
+            translation = channel.get(5, (matrix[12], -matrix[14], matrix[13]))
+            matrix = _pose_to_gltf_matrix(BoneTransform(bone, translation, channel[2]))
+        elif 5 in channel:
+            x, y, z = channel[5]
+            matrix = (*matrix[:12], x, z, -y, 1.0)
+        local[bone] = matrix
+    return local
+
+def _apply_gadget_world_pose(bindings, graph, local, align):
+    world = {}
+    visiting = set()
+
+    def compose(bone):
+        if bone in world:
+            return world[bone]
+        if bone in visiting:
+            raise ValueError("Cyclic gadget state skeleton")
+
+        visiting.add(bone)
+        parent = graph[bone]
+        matrix = local[bone]
+        if parent is not None:
+            matrix = _gltf_multiply(compose(parent), matrix)
+
+        visiting.remove(bone)
+        world[bone] = matrix
+        return matrix
+
+    return {
+        uid: replace(binding, joint_node_matrices=tuple(
+            _gltf_multiply(align, compose(bone)) for bone in binding.bone_ids
+        ))
+        for uid, binding in bindings.items()
+    }
+
+def _gadget_root_alignment(bindings, root, source_root, pose: _GadgetPose):
+    root_matrices = [
+        matrix
+        for binding in bindings.values()
+        for bone, matrix in zip(binding.bone_ids, _default_joint_node_matrices(binding))
+        if bone == root
+    ]
+
+    if not root_matrices and pose.allow_source_root:
+        root_matrices.append(source_root)
+    if not root_matrices:
+        raise ValueError("Missing or conflicting gadget root bind pose")
+
+    bind_root = root_matrices[0]
+    for matrix in root_matrices[1:]:
+        if any(abs(a - b) > 0.0001 for a, b in zip(bind_root, matrix)):
+            raise ValueError("Missing or conflicting gadget root bind pose")
+
+    alignment = _gltf_multiply(bind_root, invert_gltf_matrix(source_root))
+    if not pose.display_upright:
+        return alignment
+
+    # doorway panels are displayed upright in place of runtime placement
+    upright = (
+        1.0, 0.0, 0.0, 0.0,
+        0.0, 0.0, 1.0, 0.0,
+        0.0, -1.0, 0.0, 0.0,
+        0.0, 0.0, 0.0, 1.0,
+    )
+    return _gltf_multiply(upright, alignment)
+
+def resolve_gadget_state_bindings(model_uid, payload, bindings):
+    """Apply the selected animation endpoint to the gadget's mesh bindings"""
+    pose = _GADGET_POSES.get(model_uid)
+    if pose is None:
+        return bindings
+
+    if set(bindings) != set(pose.geometry_uids):
+        raise ValueError("Gadget state geometry changed")
+    channels = read_gadget_animation_endpoint(payload, pose.clip_uid, allow_event=pose.allow_event)
+
+    from src.skeleton import read_skeleton_parents
+
+    used = {bone for binding in bindings.values() for bone in binding.bone_ids}
+    graphs = [
+        graph for graph in read_skeleton_parents(payload)
+        if used.issubset(graph)
+    ]
+    if len(graphs) != 1:
+        raise ValueError("Missing or ambiguous gadget state skeleton")
+    graph = graphs[0]
+    roots = [bone for bone, parent in graph.items() if parent is None]
+    if len(roots) != 1 or set(channels) - set(graph) - {0}:
+        raise ValueError("Gadget animation skeleton changed")
+    root = roots[0]
+
+    source = {
+        bone: _read_gadget_bone_matrix(payload, bone, is_root=(parent is None))
+        for bone, parent in graph.items()
+    }
+
+    local = _gadget_local_pose(graph, source, channels)
+
+    align = _gadget_root_alignment(bindings, root, source[root], pose)
+
+    return _apply_gadget_world_pose(bindings, graph, local, align)
+
+def resolve_gridlock_bindings(model_uid, payload, bindings):
+    """Assemble Trax stack using its inspected global skeleton pose"""
+    if model_uid != 0x27EFAE16B8:
+        return bindings
+
+    expected = {
+        0x27403BEC74: (0xEC5BF5EC, 0x723F604F, 0x053850D9, 0x9C310163),
+        0x27403BF336: (0x90FF584A,),
+        0x27403BF33D: (0xE7F868DC,),
+        0x27403BF344: (0x7EF13966,),
+        0x27403BF34B: (0x09F609F0,),
+        0x27403BF352: (0x97929C53,),
+        0x27403BFACA: (0xE095ACC5,),
+        0x27403BFAD1: (0x799CFD7F,),
+        0x28C3960081: (0xDA215DB7, 0x4445C814, 0x3342F882, 0xAA4BA938),
+        0x28C396008C: (0x3B96A7C4,),
+    }
+    if set(bindings) != set(expected) or any(bindings[geometry].bone_ids != bones for geometry, bones in expected.items()):
+        raise ValueError("Gridlock source mesh bindings changed")
+
+    from src.skeleton import read_skeleton_parents
+
+    graphs = read_skeleton_parents(payload)
+    if len(graphs) != 1:
+        raise ValueError("Gridlock source skeleton is missing or ambiguous")
+    graph = graphs[0]
+    if graph.get(0xB6C65665, -1) is not None or graph.get(0x22E53C03) != 0xB6C65665 or graph.get(0xE26227A3) != 0x22E53C03:
+        raise ValueError("Gridlock source skeleton ancestry changed")
+
+    resolved = dict(bindings)
+    for geometry, bones in expected.items():
+        parent = 0xE26227A3 if geometry == 0x27403BEC74 else 0x22E53C03
+        matrices = []
+
+        for bone in bones:
+            if graph.get(bone) != parent:
+                raise ValueError("Gridlock source bone ancestry changed")
+
+            signature = struct.pack("<II", 0x71EDFDE3, bone)
+            offset = payload.find(signature)
+            if offset < 0 or payload.find(signature, offset + 1) >= 0:
+                raise ValueError("Missing or ambiguous Gridlock global pose")
+            if offset + 94 > len(payload):
+                raise ValueError("Truncated Gridlock global pose")
+            if payload[offset + 8] != 2 or payload[offset + 17] != 0:
+                raise ValueError("Unsupported Gridlock pose parent record")
+
+            marker, zero, kind = struct.unpack_from("<III", payload, offset + 18)
+            if (marker & 0xFFFF0000) != 0xFBF80000 or zero or kind != 0x8D37C90B:
+                raise ValueError("Unsupported Gridlock global pose layout")
+
+            values = struct.unpack_from("<16f", payload, offset + 30)
+            if not all(math.isfinite(value) for value in values) or values[3] != 0.0 or values[11] != 0.0 or abs(sum(value * value for value in values[4:8]) - 1.0) > 0.001:
+                raise ValueError("Invalid Gridlock global pose")
+
+            matrices.append(_pose_to_gltf_matrix(BoneTransform(bone, values[:3], values[4:8])))
+
+        binding = bindings[geometry]
+        if geometry == 0x28C3960081 and any(abs(actual - original) > 0.0001 for matrix, original_matrix in zip(matrices, _default_joint_node_matrices(binding)) for actual, original in zip(matrix, original_matrix)):
+            raise ValueError("Gridlock base pose no longer matches its bind frame")
+
+        resolved[geometry] = replace(binding, joint_node_matrices=tuple(matrices))
+    return resolved
+
+def resolve_retracted_montagne_parts(model_uid, parts):
+    if model_uid != 0x2E78D1D7D0:
+        return parts
+
+    expected = {
+        0x53984ECCB: (8196, 753, 76, 108, 94, 84, 72, 2010, 88),
+        0x7FE537C85: (2416, 416, 136, 62),
+    }
+    if {part.uid for part in parts} != set(expected):
+        raise ValueError("Retracted Montagne geometry changed")
+
+    resolved = []
+    for part in parts:
+        if tuple(island.material_id for island in part.islands) != tuple(range(len(expected[part.uid]))) or tuple(len(island.faces) for island in part.islands) != expected[part.uid]:
+            raise ValueError("Retracted Montagne material islands changed")
+        if part.binding is None or not part.joints or not part.weights:
+            raise ValueError("Retracted Montagne glass bindings are missing")
+
+        islands = []
+        for island in part.islands:
+            faces = island.faces
+
+            if part.uid == 0x53984ECCB and island.material_id in {2, 3, 4, 5, 6}:
+                # Hide overlapping damage states on the intact window
+                faces = ()
+            elif island.material_id != 0:
+                if part.uid == 0x7FE537C85:
+                    faces = ()
+                else:
+                    # Keep glass belonging to the fixed viewing window
+                    faces = tuple(
+                        face for face in faces
+                        if all(part.binding.bone_ids[joint] == 0xB6C65665 for vertex in face for joint, weight in zip(part.joints[vertex], part.weights[vertex]) if weight > 0.000001)
+                    )
+            # Preserve empty slots so material assignments do not shift
+            islands.append(replace(island, faces=faces))
+        expected_kept = (
+            (8196, 58, 0, 0, 0, 0, 0, 456, 12)
+            if part.uid == 0x53984ECCB else (2416, 0, 0, 0)
+        )
+        if tuple(len(island.faces) for island in islands) != expected_kept:
+            raise ValueError("Retracted Montagne glass ownership changed")
+
+        resolved.append(replace(part, islands=tuple(islands)))
+
+    return tuple(resolved)
+
+def _select_export_geometry(model_uid: int, geometry_records: tuple[AssetRecord, ...], *, source_uid: int | None) -> tuple[tuple[AssetRecord, ...], set[int] | None]:
+    """Select physical meshes and return any explicit UID filter used by later stages"""
+    selected_gadget_parts = {
+        0x650A6148DE: {0x652C34E0BA}, # Solid Snake's intact OSP pickup
+        0xAF48BFE3D: {0x127FB53F50}, # Lion's flying EE-ONE-D
+        0x3B6B1B84DD: {0x3D9BF49AF8}, # Ace folded charge. Exclude debris
+        0x2E78D1D7D0: {0x53984ECCB, 0x7FE537C85}, # Montagne retracted shield
+        0x27EFAE1DD9: {0x23AEC3C7AD}, # Gridlock opened unit. Exclude alternate plates/hull
+        0x40705E87F8: {0x3D9BF75BAC}, # Zero intact camera. Exclude split debris/effects
+        0x6175F5EF50: {0x6146089EDC}, # Rauora intact single-door panel
+        0x6175F5EF52: {0x6146089EDC}, # Rauora intact double-door panel
+
+        0x106FD4831: {0x53984EC3C}, # Ash breaching round
+        0x233A0B4871: {0x8ABBDCFAB}, # Capitao asphyxiating bolt
+        0x2FF67F4533: {0x8ABBDCFB5}, # Capitao smoke bolt
+        0x38F88B7544: {0x3DF910FBA5}, # Tachanka Shumikha round
+        0xDEAEB76B3: {0xEF86253C8}, # Zofia impact round
+        0x8433CF697: {0xEF86253BC}, # Zofia concussion round
+        0x69837CC04E: {0x690524BB81}, # Noor projectile
+
+        0x573DBEB520: {0x54B739A877, 0x5747C1552C}, # Thorn body and safety pin
+
+        # Frost intact open trap, exclude overlapping damaged version and debris
+        0x3C8F4197B2: {0x5C22D58AE},
+
+        # Existing selections
+        0xADC64DD6D: {0xBE89714C4, 0xBE89714DC}, # Ying closed Candela
+        0x96ED81F00: {0x919A892A3, 0x8E67F74C2},
+        0x96ED81E97: {0x959B5CD79}, # Hibana deployed X-KAIROS pellet
+
+        # Physical assemblies omit alternate states, debris and runtime effects
+        0x30F8369D2C: {0x2F353E1144}, # Amaru
+        0x2FF67F5827: {0x840698B59}, # Capitao
+        0x62BFAA96B1: {0x629C1EA985}, # Denari
+        0x13D0BCD6A8: {0x12FF7CAA4B}, # Dokkaebi
+        0x59A6BD7EA9: {0x5909BEFB88}, # Grim
+        0x30E706D5DD: {0x109D47E5E}, # Glaz
+        0x1F7D4C7B04: {0x1F9E6BA562}, # Maverick
+        0x24F948E73E: {0x2428EF0A21}, # Mozzie Pest
+        0x2E78D2C22E: {0x21A362D171, 0x21A362D180}, # Nomad
+        0x55DC2F2157: {0x5514C1781B}, # Osa
+        0x547BC75B93: {0x53984ECB0, 0x53984ECAF}, # Pulse
+        0x6047CFE767: {0x60E0180978}, # Rauora
+        0x64D62E744E: {0x652C34E0A6}, # Solid Snake
+        0x5A363A3B24: {0x5A458A033E}, # Solis
+        0x38A4AB07DC: {0x3B877D0A80}, # Tachanka
+        0x532A0CC9AF: {0x533BA798CC, 0x54D9F7AA17}, # Thunderbird
+        0x548AE6FACB: {0x6655068E0A}, # Vigil
+        0x40705E87F6: {0x3F6D411222, 0x4164448959}, # Zero
+        0xE7E584CB5: {0xE6DD56BED, 0x53984EC3C}, # Zofia
+        0x67B7BE27EC: {
+            0x6885BA73FA,
+            0x6885BA7403,
+            0x690524BB81,
+            0x690524BB88,
+        },
+    }.get(model_uid)
+
+    if source_uid is not None:
+        from src.environment import ENVIRONMENT_ASSETS
+
+        asset = ENVIRONMENT_ASSETS.get(model_uid)
+        selected_gadget_parts = set(asset.mesh_uids) if asset is not None else {model_uid}
+
+    if selected_gadget_parts is not None:
+        geometry_records = tuple(
+            record for record in geometry_records
+            if record.uid in selected_gadget_parts
+        )
+        if {record.uid for record in geometry_records} != selected_gadget_parts:
+            raise ValueError(f"Gadget geometry changed for {model_uid:016X}")
+
+    if model_uid == 0x0000000106FC47E2:
+        # package also contains debris and duplicate split geometry
+        geometry_records = tuple(
+            record for record in geometry_records
+            if record.uid == 0x00000005545C2035
+        )
+        if len(geometry_records) != 1:
+            raise ValueError("Castle intact barricade geometry changed")
+
+    if model_uid == 0x00000064935FA57D:
+        # Runtime scan planes, pulse domes and beam, not physical gadget parts
+        effect_geometry = {
+            0x0000004B096F9DBE,
+            0x0000004CDFA0642A,
+            0x0000006529005221,
+            0x00000065290070B0,
+            0x0000006643FA9D68,
+        }
+        geometry_records = tuple(
+            record for record in geometry_records
+            if record.uid not in effect_geometry
+        )
+
+    return geometry_records, selected_gadget_parts
+
+def _align_tachanka_head(bindings: dict[int, MeshBinding], index: AssetIndex) -> dict[int, MeshBinding]:
+    body_record = index.primary(0x156B73543D)
+    if body_record is None:
+        raise ValueError("Tachanka head alignment requires body model 156B73543D")
+
+    body_bindings = read_mesh_bindings(load_asset_payload(body_record))
+    body = body_bindings.get(0x9D00E0074)
+    helmet = bindings.get(0x9D00E00BB)
+    if body is None or helmet is None:
+        raise ValueError("Tachanka attachment bindings have changed")
+
+    body_frames = dict(zip(body.bone_ids, _default_joint_node_matrices(body)))
+    helmet_frames = dict(zip(helmet.bone_ids, _default_joint_node_matrices(helmet)))
+    shared_bones = body_frames.keys() & helmet_frames.keys()
+    if HOST_HEAD_ROOT not in shared_bones or len(shared_bones) < 3:
+        raise ValueError("Insufficent shared bones for Tachanka head alignment")
+
+    correction = _gltf_multiply(body_frames[HOST_HEAD_ROOT], invert_gltf_matrix(helmet_frames[HOST_HEAD_ROOT]))
+    for bone_id in shared_bones:
+        bone_correction = _gltf_multiply(body_frames[bone_id], invert_gltf_matrix(helmet_frames[bone_id]))
+        if max(abs(a - b) for a, b in zip(correction, bone_correction)) > 1e-4:
+            raise ValueError("Tachanka body and helmet attachment frames disagree")
+
+    # Apply same correction to the helmet, face and eyes
+    return {
+        uid: replace(
+            binding,
+            joint_node_matrices=tuple(
+                _gltf_multiply(correction, frame)
+                for frame in _default_joint_node_matrices(binding)
+            ),
+        )
+        for uid, binding in bindings.items()
+    }
+
+def _prepare_mesh_bindings(model_uid: int, model_payload: bytes | None, index: AssetIndex, selected_mesh_uids: set[int] | None) -> dict[int, MeshBinding]:
+    bindings = {}
+    if model_payload is not None:
+        bindings = read_mesh_bindings(model_payload)
+        if selected_mesh_uids is not None:
+            bindings = {
+                uid: binding for uid, binding in bindings.items()
+                if uid in selected_mesh_uids
+            }
+        bindings = resolve_static_attachment_bindings(model_payload, bindings)
+        bindings = resolve_attachment_frames(bindings)
+        bindings = resolve_static_face_bindings(bindings, model_payload)
+
+    if model_uid == 0x156B734234:
+        bindings = _align_tachanka_head(bindings, index)
+
+    bindings = resolve_gadget_state_bindings(model_uid, model_payload, bindings)
+    return resolve_gridlock_bindings(model_uid, model_payload, bindings)
+
+def _prepare_material_slots(model_uid: int, parts: tuple[MeshPart, ...], model_payload: bytes | None, texture_uids: tuple[int, ...], decoded_textures: list[tuple[int, int, str]]) -> tuple[tuple[MeshPart, ...], tuple[MaterialTextures, ...]]:
+    """Map each part's local material slots into on glTF material list"""
+    if model_payload is None:
+        return parts, ()
+
+    part_texture_sets = resolve_material_texture_sets(model_payload, texture_uids, (part.uid for part in parts))
+    if not any(part_texture_sets):
+        return parts, ()
+
+    export_parts = []
+    all_slots = []
+    for part, texture_sets in zip(parts, part_texture_sets):
+        slot_ids = tuple(dict.fromkeys(island.material_id for island in part.islands))
+
+        # Mozzie's launcher stores textures in numeric slot order
+        if (model_uid, part.uid) == (0x24F948E738, 0x278FADDBCA):
+            if slot_ids != (0, 1, 2, 4, 3) or len(texture_sets) != 5:
+                raise ValueError(f"Gadget material slots changed for {model_uid:016X}/{part.uid:016X}")
+            slot_ids = tuple(sorted(slot_ids))
+
+        offset = len(all_slots)
+        slot_count = max(slot_ids, default=-1) + 1
+        local_slots = [MaterialTextureSet() for _ in range(slot_count)]
+        for slot_id, texture_set in zip(slot_ids, texture_sets):
+            local_slots[slot_id] = texture_set
+        all_slots.extend(local_slots)
+
+        islands = tuple(
+            replace(island, material_id=offset + island.material_id)
+            for island in part.islands
+        )
+        export_parts.append(replace(part, islands=islands))
+    return tuple(export_parts), resolve_export_material_textures(all_slots, decoded_textures)
+
+def _tint_nitro_phone(model_uid, payload, parts, slots):
+    handheld = model_uid == 0x53984ED15
+    instance_uid = 0x5604AA30E2 if handheld else 0x5604AA303B
+    marker = struct.pack("<QIHI", instance_uid, 0xAE6BF843, 1, 4)
+    if payload is None or payload.count(marker) != 1:
+        raise ValueError("Nitro Phone instance color record changed")
+
+    offset = payload.index(marker) + len(marker)
+    if offset + 16 > len(payload):
+        raise ValueError("Truncated Nitro Phone instance color")
+    color = struct.unpack_from("<4f", payload, offset)
+    if not all(0.0 <= value <= 1.0 for value in color):
+        raise ValueError("Invalid Nitro Phone instance color")
+
+    shell_ids = [
+        i for i, slot in enumerate(slots)
+        if (slot.material_uid, slot.shader_uid) == (0x5604AA55D0, 0x4787DF5D80)
+    ]
+    if len(shell_ids) != 1:
+        raise ValueError("Nitro phone casing material changed")
+    shell_id = shell_ids[0]
+    blue = replace(slots[shell_id], solid_color=color)
+    if not handheld:
+        return parts, slots[:shell_id] + (blue,) + slots[shell_id + 1:]
+
+    # handset combines casing and controls in 1 material island
+    part, = parts
+    island, = [item for item in part.islands if item.material_id == shell_id]
+    neighbors = {}
+    for face in island.faces:
+        points = [part.vertices[i] for i in face]
+        for point in points:
+            neighbors.setdefault(point, set()).update(points)
+
+    # antenna tip belongs to casing and has the highest local Y
+    pending = {max(neighbors, key=lambda point: point[1])}
+    casing = set()
+
+    while pending:
+        point = pending.pop()
+        casing.add(point)
+        pending.update(neighbors[point] - casing)
+
+    shell_faces, controls = [], []
+    for face in island.faces:
+        target = shell_faces if part.vertices[face[0]] in casing else controls
+        target.append(face)
+    if (len(shell_faces), len(controls)) != (2015, 776):
+        raise ValueError("Nitro handset casing geometry changed")
+
+    islands = tuple(
+        replace(item, faces=tuple(controls)) if item is island else item
+        for item in part.islands
+    )
+    islands += (replace(island, material_id=len(slots), faces=tuple(shell_faces)),)
+    return (replace(part, islands=islands),), slots + (blue,)
+ 
+def export_model(model_uid: int, children: Mapping[int, Iterable[int]], index: AssetIndex, output_directory: str | Path, *, source_uid: int | None = None) -> ModelExportResult:
+    """Resolve the selected meshes, materials and skeletons then write glTF"""
     output_directory = Path(output_directory).resolve()
     output_directory.mkdir(parents=True, exist_ok=True)
 
-    geometry_records = resolve_geometry_records(model_uid, children, index)
-    model_record = index.primary(model_uid)
+    owner_uid = model_uid if source_uid is None else source_uid
+    geometry_records = resolve_geometry_records(owner_uid, children, index)
+    geometry_records, selected_gadget_parts = _select_export_geometry(model_uid, geometry_records, source_uid=source_uid)
+    model_record = index.primary(owner_uid)
     model_payload = (
         load_asset_payload(model_record)
         if model_record is not None
         else None
     )
-    mesh_bindings = (
-        resolve_static_face_bindings(resolve_attachment_frames(resolve_static_attachment_bindings(model_payload, read_mesh_bindings(model_payload))), model_payload)
-        if model_payload is not None
-        else {}
-    )
 
-    if model_uid == 0x156B734234:
-        body_record = index.primary(0x156B73543D)
-        if body_record is None:
-            raise ValueError("Tachanka head alignment requires body model 156B73543D")
-
-        body_bindings = read_mesh_bindings(load_asset_payload(body_record))
-        body = body_bindings.get(0x9D00E0074)
-        helmet = mesh_bindings.get(0x9D00E00BB)
-        if body is None or helmet is None:
-            raise ValueError("Tachanka attachment bindings have changed")
-
-        body_by_bone = dict(zip(body.bone_ids, _default_joint_node_matrices(body)))
-        helmet_by_bone = dict(zip(helmet.bone_ids, _default_joint_node_matrices(helmet)))
-        common = body_by_bone.keys() & helmet_by_bone.keys()
-
-        if HOST_HEAD_ROOT not in common or len(common) < 3:
-            raise ValueError("Insufficient shared bones for Tachanka head alignment")
-
-        correction = _gltf_multiply(body_by_bone[HOST_HEAD_ROOT], invert_gltf_matrix(helmet_by_bone[HOST_HEAD_ROOT]))
-
-        if any(max(abs(a - b) for a, b in zip(correction, _gltf_multiply(body_by_bone[bone_id], invert_gltf_matrix(helmet_by_bone[bone_id])))) > 1e-4 for bone_id in common):
-            raise ValueError("Tachanka body and helmet attachment frames disagree")
-
-        # Keep the assembled face, eyes and helmet together - Aiden
-        mesh_bindings = {
-            uid: replace(binding, joint_node_matrices=tuple(_gltf_multiply(correction, matrix) for matrix in _default_joint_node_matrices(binding)))
-            for uid, binding in  mesh_bindings.items()
-        }
+    mesh_bindings = _prepare_mesh_bindings(model_uid, model_payload, index, selected_gadget_parts)
 
     parts = decode_mesh_parts(geometry_records, mesh_bindings)
-    texture_uids = resolve_texture_uids(model_uid, children, index)
+    parts = resolve_retracted_montagne_parts(model_uid, parts)
+
+    if model_uid in {0x233A0B4871, 0x2FF67F4533}:
+        # Approximate UV orientation for 2 legacy bolt atlases
+        parts = tuple(
+            replace(
+                part,
+                uvs=[(u, 1.0 - v) for u, v in part.uvs],
+                tangents=[
+                    (x, y, z, -w) for x, y, z, w in part.tangents
+                ],
+            )
+            for part in parts
+        )
+
+    texture_uids = resolve_texture_uids(owner_uid, children, index)
+
+    if selected_gadget_parts is not None or model_uid in (
+        0x0000000106FC47E2,
+        0x0000000ADC64DD6D,
+        0x000000096ED81F00,
+    ):
+        # decode only textures used by selected intact mesh
+        selected_materials = resolve_material_texture_sets(model_payload, texture_uids, (record.uid for record in geometry_records),)
+        texture_uids = tuple(sorted({
+            texture_uid
+            for slots in selected_materials
+            for slot in slots
+            for selector in slot.selectors
+            for texture_uid in selector.texture_uids
+        }))
+        if not texture_uids:
+            raise ValueError("Selected gadget textures are missing")
 
     (
         decoded_textures,
@@ -1194,50 +1865,23 @@ def export_model(model_uid: int, children: Mapping[int, Iterable[int]], index: A
         specular
     ) = decode_model_textures(texture_uids, index, output_directory)
 
-    export_parts = parts
-    material_textures: tuple[MaterialTextures, ...] = ()
+    export_parts, material_textures = _prepare_material_slots(model_uid, parts, model_payload, texture_uids, decoded_textures)
 
-    if model_payload is not None:
-        part_texture_sets = resolve_material_texture_sets(model_payload, texture_uids, (record.uid for record in geometry_records))
+    if model_uid in (0x119CF4D22, 0x53984ED15):
+        export_parts, material_textures = _tint_nitro_phone(model_uid, model_payload, export_parts, material_textures)
 
-        if any(part_texture_sets):
-            rebased_parts = []
-            resolved_materials = []
-            material_offset = 0
-
-            for part, texture_set in zip(parts, part_texture_sets):
-                local_material_ids = tuple(dict.fromkeys(island.material_id for island in part.islands))
-                local_material_count = max(local_material_ids, default=-1) + 1
-
-                slot_sets = [
-                    MaterialTextureSet()
-                    for _ in range(local_material_count)
-                ]
-
-                for material_id, texture_set_for_slot in zip(local_material_ids, texture_set):
-                    slot_sets[material_id] = texture_set_for_slot
-
-                rebased_parts.append(
-                    replace(
-                        part,
-                        islands=tuple(
-                            replace(
-                                island,
-                                material_id=(
-                                    island.material_id + material_offset
-                                )
-                            )
-                            for island in part.islands
-                        )
-                    )
-                )
-
-                resolved_materials.extend(resolve_export_material_textures(slot_sets, decoded_textures))
-
-                material_offset += local_material_count
-
-            export_parts = tuple(rebased_parts)
-            material_textures = tuple(resolved_materials)
+    if model_uid in (0x5F4C5238DE, 0x6075D21103):
+        # per-instance paint values in the tutorial and oregon map packages
+        prop_colors = {
+            0x6240E0F31D: (0.5, 0.0, 0.0, 1.0),
+            0x6240E0F55F: (0.0, 0.0, 0.0, 1.0),
+            0x5F719EB2DB: (0.0, 0.0, 0.0, 1.0),
+        }
+        material_textures = tuple(
+            replace(slot, solid_color=prop_colors[slot.material_uid])
+            if slot.material_uid in prop_colors else slot
+            for slot in material_textures
+        )
 
     material_textures = tuple(
         bake_tinted_material(slot, output_directory)

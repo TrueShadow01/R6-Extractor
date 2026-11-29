@@ -763,6 +763,101 @@ def _material_selector_source(material_blob: bytes, spec_uid: int, bindings_by_s
 
     return "unknown", None
 
+def _read_required_header_color(payload: bytes, entry: NestedEntry, label: str) -> tuple[float, float, float, float]:
+    """Read 4 RGBA floats immediately after the material's shader UID"""
+    color_offset = entry.data_offset + 12
+    if color_offset + 16 > entry.end:
+        raise ValueError(f"Truncated {label} color")
+
+    color = struct.unpack_from("<4f", payload, color_offset)
+    if not all(math.isfinite(value) and 0.0 <= value <= 1.0 for value in color):
+        raise ValueError(f"Invalid {label} color")
+    return color
+
+def _material_shader_uniforms(entry, blob, shader_uid, bindings, parsed_uniforms, clothing_uniforms):
+    names = {binding.name for binding in bindings}
+    defaults = tuple(
+        uniform for uniform in parsed_uniforms
+        if uniform.uniform_type == 1 and uniform.values and uniform.name in names
+    )
+
+    if shader_uid == 0x2B188360D9:
+        return apply_eye_overlay_property_overrides(blob, defaults)
+
+    parameter = SOLID_COLOR_PARAMETERS.get(shader_uid, UNTEXTURED_COLOR_PARAMETERS.get(shader_uid))
+    uniforms = apply_material_uniform_overrides(blob, defaults, bindings, parameter_index=parameter)
+    material_uid = entry.metadata.uid
+
+    if shader_uid == TINTED_HEADGEAR_SHADER or (shader_uid == 0x99E2C947 and material_uid in LEGACY_TINT_MATERIALS):
+        uniforms += tuple(
+            ShaderUniform(material_uid, index, name, 1, values=values)
+            for index, (name, values) in enumerate(read_tint_parameters(blob))
+        )
+    elif shader_uid == SOLID_COSMETIC_SHADER:
+        uniforms += read_clothing_preview_colors(blob) + clothing_uniforms
+    elif shader_uid == 0x557005948D:
+        uniforms = apply_eye_property_overrides(blob, uniforms)
+    elif shader_uid in (0x3051C028, 0x55B93242F6):
+        # offsets are relative to the material data inside the entry's blob
+        start = entry.metadata.data_offset
+        if start + 174 <= len(blob):
+            marker, kind = struct.unpack_from("<I4xI", blob, start + 130)
+            if marker == UNIFORM_MARKER and kind == 0xF6348091:
+                values = struct.unpack_from("<8f", blob, start + 142)
+                if -3.0 <= values[0] <= 3.0 and all(0.0 <= v <= 1.0 for v in values[1:]):
+                    uniforms += (ShaderUniform(material_uid, 0, "ExperimentalHairSourceV1", 1, values=values),)
+    return uniforms
+
+# each pair is (shader UID, material UID)
+_REQUIRED_HEADER_COLORS = {
+    (0x3BD13B9E, 0x6EA53F13A): "Black eye material",
+    (0x40D7FCF0, 0x6EA53F15A): "Black eye material",
+    (0x3327005AD, 0x73FA82522): "Black eye material",
+    (0x3327005AD, 0x5BC241708): "Castle core material",
+    (0x40D7FCF0, 0xBB1FAC464): "Candela indicator",
+    (0x40D7FCF0, 0xBB1FAC470): "Candela indicator",
+    (0x40D7FCF0, 0xBB1FAC47C): "Candela indicator",
+    (0x1397A3EEB7, 0x2D1BEFAC46): "gadget material",
+    (0x959B5D7CD, 0xBA5A08957): "gadget material",
+}
+
+_UNTEXTURED_GADGET_COLORS = {
+    (0x3327005AD, 0x5B96E63987), (0x3327005AD, 0x731C35563),
+    (0x3327005AD, 0x5CE744A9E5), (0x3327005AD, 0x25B13DCCC1),
+    (0x3327005AD, 0x2591BE9437), (0x3327005AD, 0x316F5CF0D0),
+    (0x3327005AD, 0x5C82A0B701), (0x3327005AD, 0x2591BC2AA2),
+    (0x3327005AD, 0x1FE0103D4B), (0x3327005AD, 0x25B13DCDDD),
+    (0x40D7FCF0, 0x18A4B0B612), (0x40D7FCF0, 0x18A4B0B61E),
+    (0x40D7FCF0, 0x2B2488E8E7), (0x1397A3EEB7, 0x2DE308A6A1),
+    (0x1397A3EEB7, 0x2E84C7F63A), (0x1397A3EEB7, 0x2EEE2AD9A6),
+    (0x14BCCBDB, 0x33BAEC4606),
+}
+
+def _material_shader_color(payload, entry, blob, shader_uid, *, has_diffuse):
+    material_uid = entry.metadata.uid
+    key = (shader_uid, material_uid)
+    label = _REQUIRED_HEADER_COLORS.get(key)
+    if label is None and not has_diffuse and key in _UNTEXTURED_GADGET_COLORS:
+        label = "gadget material"
+    if label is not None:
+        return _read_required_header_color(payload, entry, label)
+
+    untextured_header = not has_diffuse and (
+        shader_uid in (0x523BA2BF, 0x3BD13B9E, 0x2B188360D9)
+        or key == (0xF2BB85C7E, 0x5978CB7154)
+    )
+
+    # source header color used to approximate texture modulation on legacy gear
+    tinted_texture = has_diffuse and shader_uid == 0x99E2C947 and material_uid in (
+        0xA8715F23D, 0x995497897, 0x995497909, 0x99549791D,
+    )
+    if (untextured_header or tinted_texture) and entry.data_offset + 28 <= entry.end:
+        color = struct.unpack_from("<4f", payload, entry.data_offset + 12)
+        if all(0.0 <= value <= 1.0 for value in color):
+            return color
+
+    return read_solid_material_color(blob, shader_uid, has_diffuse=has_diffuse)
+
 def resolve_material_texture_sets(payload: bytes, texture_uids: Collection[int], geometry_uids: Iterable[int]) -> tuple[tuple[MaterialTextureSet, ...], ...]:
     """Resolve local mesh material slots for each geometry part"""
 
@@ -813,6 +908,28 @@ def resolve_material_texture_sets(payload: bytes, texture_uids: Collection[int],
         if entry.metadata.file_type == CURRENT_TEXTURE_MAP
     }
 
+    def lookup_texture_map(spec_uid: int) -> tuple[int, int, tuple[int, ...]] | None:
+        """Return the role, map UID and compiled texture UIDs for a specification"""
+        spec_entry = spec_entries.get(spec_uid)
+        if spec_entry is None:
+            return None
+
+        spec = read_texture_map_spec(payload, spec_entry)
+        if spec is None:
+            return None
+
+        role, map_uid = spec
+        map_entry = texture_map_entries.get(map_uid)
+        if map_entry is None:
+            return None
+
+        map_blob = payload[map_entry.offset:map_entry.end]
+        compiled_uids = referenced_uids(map_blob, texture_uids)
+        if not compiled_uids:
+            return None
+
+        return role, map_uid, compiled_uids
+
     mesh_entries = [
         entry
         for entry in entries
@@ -836,22 +953,11 @@ def resolve_material_texture_sets(payload: bytes, texture_uids: Collection[int],
         selectors = []
 
         for spec_uid in referenced_uids(material_blob, spec_entries.keys()):
-            spec = read_texture_map_spec(payload, spec_entries[spec_uid])
-
-            if spec is None:
+            texture_map = lookup_texture_map(spec_uid)
+            if texture_map is None:
                 continue
 
-            texture_role, texture_map_uid = spec
-            texture_map_entry = texture_map_entries.get(texture_map_uid)
-
-            if texture_map_entry is None:
-                continue
-
-            texture_map_blob = payload[texture_map_entry.offset:texture_map_entry.end]
-            compile_uids = referenced_uids(texture_map_blob, texture_uids)
-
-            if not compile_uids:
-                continue
+            texture_role, texture_map_uid, compile_uids = texture_map
 
             selector_source, selector_binding = _material_selector_source(material_blob, spec_uid, bindings_by_spec.get(shader_uid, {}), bindings_by_index.get(shader_uid, {}))
 
@@ -886,110 +992,31 @@ def resolve_material_texture_sets(payload: bytes, texture_uids: Collection[int],
         if shader_uid == SOLID_COSMETIC_SHADER:
             clothing_uniforms, clothing_patterns = read_clothing_preview_patterns(material_blob)
             for binding, spec_uid in clothing_patterns:
-                spec_entry = spec_entries.get(spec_uid)
-                spec = read_texture_map_spec(payload, spec_entry) if spec_entry else None
-                if spec is None:
+                texture_map = lookup_texture_map(spec_uid)
+                if texture_map is None:
                     continue
 
-                texture_role, texture_map_uid = spec
-                map_entry = texture_map_entries.get(texture_map_uid)
-                if map_entry is None:
-                    continue
-
-                compile_uids = referenced_uids(
-                    payload[map_entry.offset:map_entry.end],
-                    texture_uids
-                )
-                if compile_uids:
-                    selectors.append(MaterialTextureSelector(
-                        role=texture_role,
-                        spec_uid=spec_uid,
-                        texture_map_uid=texture_map_uid,
-                        texture_uids=compile_uids,
-                        source="shader",
-                        shader_binding=binding
-                    ))
+                role, map_uid, compiled_uids = texture_map
+                selectors.append(MaterialTextureSelector(
+                    role=role,
+                    spec_uid=spec_uid,
+                    texture_map_uid=map_uid,
+                    texture_uids=compiled_uids,
+                    source="shader",
+                    shader_binding=binding
+                ))
 
         material_bindings = tuple(bindings_by_shader.get(shader_uid, ()))
-        binding_names = {
-            binding.name
-            for binding in material_bindings
-        }
 
-        default_uniforms = tuple(
-            uniform
-            for uniform in parsed_uniforms
-            if uniform.uniform_type == 1 and uniform.values and uniform.name in binding_names
-        )
+        material_uniforms = _material_shader_uniforms(material_entry, material_blob, shader_uid, material_bindings, parsed_uniforms, clothing_uniforms)
+        solid_color = _material_shader_color(payload, material_entry, material_blob, shader_uid, has_diffuse=bool(roles.get(DIFFUSE_ROLE)))
 
-        material_parameter = SOLID_COLOR_PARAMETERS.get(shader_uid)
-
-        if material_parameter is None:
-            material_parameter = UNTEXTURED_COLOR_PARAMETERS.get(shader_uid)
-
-        if shader_uid == 0x0000002B188360D9:
-            material_uniforms = apply_eye_overlay_property_overrides(material_blob, default_uniforms)
-        else:
-            material_uniforms = apply_material_uniform_overrides(material_blob, default_uniforms, material_bindings, parameter_index=material_parameter)
-
-        if shader_uid == TINTED_HEADGEAR_SHADER or (shader_uid == 0x99E2C947 and material_uid in LEGACY_TINT_MATERIALS):
-            material_uniforms += tuple(
-                ShaderUniform(
-                    owner_uid=material_uid,
-                    index=index,
-                    name=name,
-                    uniform_type=1,
-                    values=values
-                )
-                for index, (name, values) in enumerate(read_tint_parameters(material_blob))
-            )
-
-        if shader_uid == SOLID_COSMETIC_SHADER:
-            material_uniforms += (read_clothing_preview_colors(material_blob) + clothing_uniforms)
-
-        if shader_uid == 0x000000557005948D:
-            material_uniforms = apply_eye_property_overrides(material_blob, material_uniforms)
-
-        if shader_uid in (0x000000003051C028, 0x00000055B93242F6) and material_start + 174 <= material_entry.end:
-            if struct.unpack_from("<I", payload, material_start + 130)[0] == UNIFORM_MARKER and struct.unpack_from("<I", payload, material_start + 138)[0] == 0xF6348091:
-                hair_values = struct.unpack_from("<8f", payload, material_start + 142)
-                if all(math.isfinite(value) for value in hair_values) and -3.0 <= hair_values[0] <= 3.0 and all(0.0 <= value <= 1.0 for value in hair_values[1:]):
-                    material_uniforms += (
-                        ShaderUniform(
-                            owner_uid=material_uid,
-                            index=0,
-                            name="ExperimentalHairSourceV1",
-                            uniform_type=1,
-                            values=hair_values
-                        ),
-                    )
-
-        solid_color = read_solid_material_color(material_blob, shader_uid, has_diffuse=bool(roles.get(DIFFUSE_ROLE)),)
-
-        # This shader stores its color directly after the shader UID
-        if (shader_uid in {
-            0x00000000523BA2BF,
-            0x000000003BD13B9E,
-            0x0000002B188360D9
-        } or (material_uid, shader_uid) == (
-            0x0000005978CB7154,
-            0x0000000F2BB85C7E
-        )) and not roles.get(DIFFUSE_ROLE):
-            if material_start + 28 <= material_entry.end:
-                candidate = struct.unpack_from("<4f", payload, material_start + 12)
-                if all(math.isfinite(value) and 0.0 <= value <= 1.0 for value in candidate):
-                    solid_color = candidate
-
-        # Source header color. Approximate texture modulation
-        if (shader_uid == 0x0000000099E2C947 and material_uid in {
-            0x0000000A8715F23D,  # Glaz bandana
-            0x0000000995497897,  # Mute vest
-            0x0000000995497909,  # Smoke vest
-            0x000000099549791D,  # Smoke equipment
-        } and roles.get(DIFFUSE_ROLE) and material_start + 28 <= material_entry.end):
-            candidate = struct.unpack_from("<4f", payload, material_start + 12)
-            if all(math.isfinite(value) and 0.0 <= value <= 1.0 for value in candidate):
-                solid_color = candidate
+        if (shader_uid, material_uid) == (0xE09ED870, 0x7185D293):
+            # handset's scrambled screen artwork lives in texture role 3
+            for selector in selectors:
+                if selector.role == 3 and selector.spec_uid == 0x576A64E9D:
+                    roles[DIFFUSE_ROLE] = selector.texture_uids
+                    break
 
         resolved_materials[material_uid] = MaterialTextureSet(
             diffuse_uids=roles.get(DIFFUSE_ROLE, ()),
@@ -1049,34 +1076,145 @@ def resolve_material_texture_sets(payload: bytes, texture_uids: Collection[int],
 
         position += 4
 
+    return _resolve_mesh_material_slots(payload, geometry_uids, mesh_entries, material_entries, material_overrides, resolved_materials)
+
+def _resolve_mesh_material_slots(payload: bytes, geometry_uids: Iterable[int], mesh_entries: list[NestedEntry], material_entries: dict[int, NestedEntry], material_overrides: dict[int, int], resolved_materials: dict[int, MaterialTextureSet]) -> tuple[tuple[MaterialTextureSet, ...], ...]:
+    """Return one ordered material-slot tuple per requested geometry"""
+    candidate_material_uids = material_entries.keys() | material_overrides.keys()
     part_materials = []
 
     for geometry_uid in geometry_uids:
         geometry_reference = struct.pack("<Q", geometry_uid)
-
         mesh_entry = next(
             (
-                entry
-                for entry in mesh_entries
-                if geometry_reference in payload[entry.offset:entry.end]
+                entry for entry in mesh_entries
+                if payload.find(geometry_reference, entry.offset, entry.end) >= 0
             ),
-            None
+            None,
         )
-
 
         if mesh_entry is None:
             part_materials.append(())
             continue
 
-        mesh_blob = payload[mesh_entry.offset:mesh_entry.end]
+        if geometry_uid in {0x690524BB81, 0x690524BB88} and parse_file_metadata(payload).uid == 0x69837CC04E:
+            start = mesh_entry.data_offset
+            if start + 12 > mesh_entry.end:
+                raise ValueError("Truncated Noor projectile mesh")
+            bone_count = struct.unpack_from("<I", payload, start + 8)[0]
+            geometry_offset = start + 21 + bone_count * 80
+            if geometry_offset + 20 > mesh_entry.end:
+                raise ValueError("Truncated Noor projectile material table")
 
-        base_material_uids = referenced_uids(mesh_blob, material_entries.keys() | material_overrides.keys(), preserve_duplicates=True)
+            geometry, count, base_material = struct.unpack_from("<QIQ", payload, geometry_offset)
+            override = struct.pack("<IIIQQ", 0xFBF80001, 0, 0x73F86CAC, 0x289DC8ED8C, 0x6885BA3B92,)
+            source = resolved_materials.get(0x6885BA3B92)
 
-        part_materials.append(
-            tuple(
-                resolved_materials.get(material_overrides.get(base_uid, base_uid), MaterialTextureSet())
-                for base_uid in base_material_uids
+            if geometry != geometry_uid or count != 1 or base_material != 0x289DC8ED8C or payload.count(override) != 1 or source is None or source.shader_uid != 0x3327005AD or not source.diffuse_uids:
+                raise ValueError("Noor projectile material mapping changed")
+
+            part_materials.append((source,))
+            continue
+
+        if geometry_uid == 0x5514C1781B and parse_file_metadata(payload).uid == 0x55DC2F2157:
+            # Alternate state overrides must not turn the intact form into glass
+            expected = (
+                0x50C666F569, 0x56572D7F93, 0x54469B20F4, 0x54469B20C5,
+                0x54469B21D4, 0x5481EA7080, 0x5481EA7081, 0x5481EA7086,
+                0x5481EA7084, 0x5481EA7083, 0x5481EA7085, 0x54FE600A5D,
             )
-        )
+            matching_tables = []
+            for candidate_entry in mesh_entries:
+                start = candidate_entry.data_offset
+                if start + 12 > candidate_entry.end:
+                    continue
+                bone_count = struct.unpack_from("<I", payload, start + 8)[0]
+                geometry_offset = start + 21 + bone_count * 80
+                table = geometry_offset + 8
+                if table + 4 > candidate_entry.end:
+                    continue
+                if struct.unpack_from("<Q", payload, geometry_offset)[0] != geometry_uid:
+                    continue
+                if table + 4 + len(expected) * 8 > candidate_entry.end:
+                    raise ValueError("Truncated Osa material slots")
+                count = struct.unpack_from("<I", payload, table)[0]
+                slots = struct.unpack_from(f"<{len(expected)}Q", payload, table + 4)
+                if count != len(expected) or slots != expected:
+                    raise ValueError("Osa intact material slots changed")
+                matching_tables.append(slots)
+
+            if len(matching_tables) != 1:
+                raise ValueError("Missing or ambiguous Osa intact mesh")
+
+            slots = []
+            for material_uid in expected:
+                source = resolved_materials.get(material_uid)
+                if source is None:
+                    raise ValueError("Missing Osa intact material")
+                if material_uid in {0x54469B20F4, 0x54469B20C5, 0x54469B21D4}:
+                    identity = struct.pack("<IQQ", 0x73F86CAC, material_uid, material_uid)
+                    entry = material_entries.get(material_uid)
+                    if payload.count(identity) != 1 or entry is None or source.shader_uid != 0x3327005AD or source.diffuse_uids or entry.data_offset + 28 > entry.end:
+                        raise ValueError("Osa intact frame material changed")
+                    color = struct.unpack_from("<4f", payload, entry.data_offset + 12)
+                    if not all(math.isfinite(value) and 0.0 <= value <= 1.0 for value in color):
+                        raise ValueError("Invalid Osa frame material color")
+                    source = replace(source, solid_color=color)
+                slots.append(source)
+
+            part_materials.append(tuple(slots))
+            continue
+
+        if geometry_uid == 0x278FADDBCA and parse_file_metadata(payload).uid == 0x24F948E738:
+            # Preserve external sight slots instead of silently dropping them
+            start = mesh_entry.data_offset
+            if start + 12 > mesh_entry.end:
+                raise ValueError("Truncated Mozzie launcher mesh")
+
+            bone_count = struct.unpack_from("<I", payload, start + 8)[0]
+            geometry_offset = start + 21 + bone_count * 80
+            table = geometry_offset + 8
+
+            expected = (
+                0x289DC8ED8C, 0x3CEBBFD78B, 0x2B2488E8E7,
+                0x36D604A6, 0x257CB37667,
+            )
+            if table + 4 + 8 * len(expected) > mesh_entry.end:
+                raise ValueError("Truncated Mozzie launcher material slots")
+            if struct.unpack_from("<Q", payload, geometry_offset)[0] != geometry_uid or struct.unpack_from("<I", payload, table)[0] != len(expected) or struct.unpack_from("<5Q", payload, table + 4) != expected:
+                raise ValueError("Mozzie launcher material slots changed")
+
+            slots = tuple(
+                resolved_materials.get(material_overrides.get(uid, uid))
+                for uid in expected[:3]
+            )
+            if any(slot is None for slot in slots) or tuple(slot.material_uid for slot in slots) != ( 0x278FAE0CD6, 0x278FAEC203, 0x2B2488E8E7)or any(uid in resolved_materials or uid in material_overrides for uid in expected[3:]):
+                raise ValueError("Mozzie launcher material definitions changed")
+
+            part_materials.append((*slots, MaterialTextureSet(material_uid=expected[3]), MaterialTextureSet(material_uid=expected[4])))
+            continue
+
+        # Ash's launcher uses a shared placeholder in its actual slot table
+        # Entity overrides occur after the mesh entries in this package
+        if geometry_uid in (0x000000053984EC3C, 0x000000053984ECF8) and parse_file_metadata(payload).uid == 0x000000009B2CAF2E:
+            start = mesh_entry.data_offset
+            bone_count = struct.unpack_from("<I", payload, start + 8)[0]
+            table = start + 21 + bone_count * 80 + 8
+            expected_count = 4 if geometry_uid == 0x000000053984EC3C else 1
+            if table + 4 + expected_count * 8 > mesh_entry.end:
+                raise ValueError("Truncated Ash launcher material slots")
+            count = struct.unpack_from("<I", payload, table)[0]
+            slots = struct.unpack_from(f"{expected_count}Q", payload, table + 4)
+            override = struct.pack("<IQQ", 0x73F86CAC, 0x00000005F82132EC, 0x00000000A2F22E46)
+            source = resolved_materials.get(0x00000000A2F22E46)
+            if count != expected_count or slots != (0x00000005F82132EC,) * expected_count or payload.count(override) != 1 or source is None or not source.diffuse_uids:
+                raise ValueError("Ash launcher material mapping changed")
+            part_materials.append((source,) * expected_count)
+            continue
+
+        mesh_blob = payload[mesh_entry.offset:mesh_entry.end]
+        base_uids = referenced_uids(mesh_blob, candidate_material_uids, preserve_duplicates=True)
+        slot_uids = (material_overrides.get(uid, uid) for uid in base_uids)
+        part_materials.append(tuple(resolved_materials.get(uid) or MaterialTextureSet() for uid in slot_uids))
 
     return tuple(part_materials)

@@ -46,7 +46,7 @@ def save_portable_blend(destination, args):
     lines = [
         "R6 Portable Blender Export",
         f"Blender: {bpy.app.version_string}",
-        f"Rig requested: {'Experimental IK' if args.experimental_ik else 'FK'}",
+        f"Rig requested: {'Source model' if args.gadget else 'Experimental IK' if args.experimental_id else 'FK'}",
         f"Imported model files: {len(args.models)}",
         f"Packed images: {len(images)}",
         "Visual appearance and deformation still require manual review.",
@@ -58,8 +58,17 @@ def save_portable_blend(destination, args):
         "Siege materials approximate the game appearance.",
     ]
     for material in bpy.data.materials:
-        note = material.get("siegeGlassPreviewNote")
-        if note:
+        notes = []
+        for key in (
+            "siegeMaterialApproximation",
+            "siegeOpticalApproximation",
+            "siegeGlassPreviewNote",
+        ):
+            note = material.get(key)
+            if isinstance(note, str) and note and note not in notes:
+                notes.append(note)
+
+        for note in notes:
             lines.append(f"{material.name}: {note}")
         if material.use_nodes and material.node_tree.nodes.get("Siege Experimental Hair"):
             lines.append(f"{material.name}: Experimental Hair approximation.")
@@ -119,9 +128,14 @@ def main():
 
     parser = argparse.ArgumentParser()
     parser.add_argument("--experimental-ik", action="store_true")
+    parser.add_argument("--gadget", action="store_true")
     parser.add_argument("--save-blend", type=Path)
     parser.add_argument("models", nargs="+", type=Path)
     args = parser.parse_args(sys.argv[sys.argv.index("--") + 1:])
+
+    if args.gadget and args.experimental_ik:
+        parser.error("--gadget cannot be combined with --experimental-ik")
+
     IMPORT_WARNINGS.clear()
 
     if any(not path.is_file() for path in args.models):
@@ -133,7 +147,7 @@ def main():
     for model in args.models:
         import_siege_model(model)
 
-    if not args.experimental_ik:
+    if not args.experimental_ik and not args.gadget:
         try:
             arm, head_name = connect_fk_head(list(bpy.context.scene.objects))
         except Exception as error:
