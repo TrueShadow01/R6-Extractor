@@ -431,6 +431,7 @@ _OPAQUE_DIFFUSE_MATERIALS = {
     (0x510F6B21D, 0xC0B911CA, 0x4787DF5D80), # Single doorway
     (0x119CF4D22, 0x10B770D59, 0x3BD13B9E), # Attached phone body
     (0x119CF4D22, 0x5604AA55D0, 0x4787DF5D80), # Attached phone shell
+    (0x53984ED15, 0x5604AA55D0, 0x4787DF5D80), # Handheld Nitro phone
     (0x540CFA01B, 0xC0B911CA, 0x4787DF5D80), # Double-door hardware
     (0x540CFA01B, 0x5CEE64A224, 0x99E2E5B2), # Double-door boards
     (0x5545CBAAC, 0xC0B911CA, 0x4787DF5D80), # Window hardware
@@ -671,7 +672,10 @@ def _apply_gadget_surface(material: dict, model_uid: int, slot: MaterialTextures
             "cross projection is hidden. Live projection and "
             "animation is not reproduced."
         )
-    elif key == (0x119CF4D22, 0x9A551FC1, 0x40D7FCF0):
+    elif key in {
+        (0x119CF4D22, 0x9A551FC1, 0x40D7FCF0),
+        (0x53984ED15, 0x9A551FC1, 0x40D7FCF0),
+    }:
         material["pbrMetallicRoughness"]["baseColorFactor"][3] = 0.0
         material["alphaMode"] = "BLEND"
         material.pop("alphaCutoff", None)

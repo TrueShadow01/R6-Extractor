@@ -1749,6 +1749,63 @@ def _prepare_material_slots(model_uid: int, parts: tuple[MeshPart, ...], model_p
         export_parts.append(replace(part, islands=islands))
     return tuple(export_parts), resolve_export_material_textures(all_slots, decoded_textures)
 
+def _tint_nitro_phone(model_uid, payload, parts, slots):
+    handheld = model_uid == 0x53984ED15
+    instance_uid = 0x5604AA30E2 if handheld else 0x5604AA303B
+    marker = struct.pack("<QIHI", instance_uid, 0xAE6BF843, 1, 4)
+    if payload is None or payload.count(marker) != 1:
+        raise ValueError("Nitro Phone instance color record changed")
+
+    offset = payload.index(marker) + len(marker)
+    if offset + 16 > len(payload):
+        raise ValueError("Truncated Nitro Phone instance color")
+    color = struct.unpack_from("<4f", payload, offset)
+    if not all(0.0 <= value <= 1.0 for value in color):
+        raise ValueError("Invalid Nitro Phone instance color")
+
+    shell_ids = [
+        i for i, slot in enumerate(slots)
+        if (slot.material_uid, slot.shader_uid) == (0x5604AA55D0, 0x4787DF5D80)
+    ]
+    if len(shell_ids) != 1:
+        raise ValueError("Nitro phone casing material changed")
+    shell_id = shell_ids[0]
+    blue = replace(slots[shell_id], solid_color=color)
+    if not handheld:
+        return parts, slots[:shell_id] + (blue,) + slots[shell_id + 1:]
+
+    # handset combines casing and controls in 1 material island
+    part, = parts
+    island, = [item for item in part.islands if item.material_id == shell_id]
+    neighbors = {}
+    for face in island.faces:
+        points = [part.vertices[i] for i in face]
+        for point in points:
+            neighbors.setdefault(point, set()).update(points)
+
+    # antenna tip belongs to casing and has the highest local Y
+    pending = {max(neighbors, key=lambda point: point[1])}
+    casing = set()
+
+    while pending:
+        point = pending.pop()
+        casing.add(point)
+        pending.update(neighbors[point] - casing)
+
+    shell_faces, controls = [], []
+    for face in island.faces:
+        target = shell_faces if part.vertices[face[0]] in casing else controls
+        target.append(face)
+    if (len(shell_faces), len(controls)) != (2015, 776):
+        raise ValueError("Nitro handset casing geometry changed")
+
+    islands = tuple(
+        replace(item, faces=tuple(controls)) if item is island else item
+        for item in part.islands
+    )
+    islands += (replace(island, material_id=len(slots), faces=tuple(shell_faces)),)
+    return (replace(part, islands=islands),), slots + (blue,)
+ 
 def export_model(model_uid: int, children: Mapping[int, Iterable[int]], index: AssetIndex, output_directory: str | Path, *, source_uid: int | None = None) -> ModelExportResult:
     """Resolve the selected meshes, materials and skeletons then write glTF"""
     output_directory = Path(output_directory).resolve()
@@ -1809,6 +1866,9 @@ def export_model(model_uid: int, children: Mapping[int, Iterable[int]], index: A
     ) = decode_model_textures(texture_uids, index, output_directory)
 
     export_parts, material_textures = _prepare_material_slots(model_uid, parts, model_payload, texture_uids, decoded_textures)
+
+    if model_uid in (0x119CF4D22, 0x53984ED15):
+        export_parts, material_textures = _tint_nitro_phone(model_uid, model_payload, export_parts, material_textures)
 
     if model_uid in (0x5F4C5238DE, 0x6075D21103):
         # per-instance paint values in the tutorial and oregon map packages
