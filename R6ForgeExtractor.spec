@@ -7,6 +7,7 @@ from PyInstaller.utils.hooks import copy_metadata
 project = Path(SPECPATH)
 
 datas = [
+    (str(project / "third_party" / "vgmstream-win64"), "third_party/vgmstream-win64"),
     (str(project / "viewer"), "viewer"),
     (str(project / "main.py"), "."),
     (str(project / "blender" / "install_addon.py"), "blender"),

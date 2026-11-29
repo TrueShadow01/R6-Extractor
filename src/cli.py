@@ -751,6 +751,14 @@ def build_parser() -> argparse.ArgumentParser:
 
     commands = parser.add_subparsers(dest="command")
 
+    from src.audio import command_audio
+
+    audio = commands.add_parser("audio", help="extract Wwise streams as WEM and WAV")
+    audio.add_argument("input", help="path to a soundmedia or soundbank .forge")
+    audio.add_argument("-o", "--output", default="output/audio")
+    audio.add_argument("--limit", type=int, default=0, help="maximum streams, 0 for all")
+    audio.set_defaults(handler=command_audio)
+
     scan = commands.add_parser("scan", help="inventory assets without extracting")
     scan.add_argument("input", nargs="?", help="archive or directory")
     scan.add_argument("--all", action="store_true", help="scan GAME_DIR")
