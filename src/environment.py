@@ -186,6 +186,8 @@ ENVIRONMENT_GROUPS = {
         equipment("Smoke grenade", 0x119CFDDEE, 0x9B2CAF14, 0x2E53FD9C, PLAYGO, 0x526B033E7),
     ),
     "Defender gadgets": (
+        equipment("Counter-defuser device", 0x127FB5A224, 0x18754F9944, 0x127FB5A220, PLAYGO),
+        equipment("Barricade removal crowbar", 0x53984EAB3, 0x106FC5F8A, 0x680A8CC2, PLAYGO),
         equipment("Proximity alarm", 0x1BC016173A, 0x1018C91F6D, 0x1BC0161737, SET01),
         equipment("Barbed wire (deployed)", 0x10A05486E, 0x3C8F4197B4, 0x1CA3C34C, PLAYGO),
         equipment("Nitro cell", 0x119CF4D22, 0xC6227CBC, 0x680A8ABA, ON_DEMAND),

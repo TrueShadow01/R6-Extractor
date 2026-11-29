@@ -429,6 +429,8 @@ def _write_skin(part: MeshPartLike, prefix: str, nodes, skins, add_accessor, hea
 _OPAQUE_DIFFUSE_MATERIALS = {
     # (model UID, material UID, shader UID)
     (0x510F6B21D, 0xC0B911CA, 0x4787DF5D80), # Single doorway
+    (0x119CF4D22, 0x10B770D59, 0x3BD13B9E), # Attached phone body
+    (0x119CF4D22, 0x5604AA55D0, 0x4787DF5D80), # Attached phone shell
     (0x540CFA01B, 0xC0B911CA, 0x4787DF5D80), # Double-door hardware
     (0x540CFA01B, 0x5CEE64A224, 0x99E2E5B2), # Double-door boards
     (0x5545CBAAC, 0xC0B911CA, 0x4787DF5D80), # Window hardware
@@ -547,6 +549,8 @@ def _write_shader_metadata(material: dict, slot: MaterialTextures) -> None:
 
 # (model UID, material UID, shader UID) -> static display alpha
 _STATIC_DISPLAY_ALPHA = {
+    (0x127FB5A224, 0x1708A1D14E, 0xE09ED870): 1.0, # Counter-defuser LCD
+    (0x127FB5A224, 0x17EE2A66B3, 0x40D7FCF0): 0.0, # Display overlay
     (0x2A4CEB7295, 0x2EA41517D, 0xBE258F7C): 1.0, # IQ
     (0x2A4CEB7295, 0x53328BB931, 0xE09ED870): 0.0,
     (0x64935FA57D, 0x5CE744A9E5, 0x3327005AD): 1.0, # Thatcher
@@ -667,6 +671,11 @@ def _apply_gadget_surface(material: dict, model_uid: int, slot: MaterialTextures
             "cross projection is hidden. Live projection and "
             "animation is not reproduced."
         )
+    elif key == (0x119CF4D22, 0x9A551FC1, 0x40D7FCF0):
+        material["pbrMetallicRoughness"]["baseColorFactor"][3] = 0.0
+        material["alphaMode"] = "BLEND"
+        material.pop("alphaCutoff", None)
+        note = "Static Nitro cell phone display. The underlying atlas supplies the LCD artwork."
     elif key == (0x573DBEB520, 0x557222D2AA, 0xE09ED870):
         material["pbrMetallicRoughness"]["baseColorFactor"][3] = 0.0
         material["alphaMode"] = "BLEND"
