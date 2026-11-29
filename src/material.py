@@ -810,6 +810,8 @@ def _material_shader_uniforms(entry, blob, shader_uid, bindings, parsed_uniforms
 
 # each pair is (shader UID, material UID)
 _REQUIRED_HEADER_COLORS = {
+    (0x4787DF5D80, 0x112673ED): "Castle frame paint",
+    (0x4787DF5D80, 0xD01AF883): "Castle panel paint",
     (0x3BD13B9E, 0x6EA53F13A): "Black eye material",
     (0x40D7FCF0, 0x6EA53F15A): "Black eye material",
     (0x3327005AD, 0x73FA82522): "Black eye material",

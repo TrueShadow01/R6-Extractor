@@ -128,6 +128,24 @@ def tint_image(source, colors, custom_mask=None, *, apply_region_colors=True):
     return Image.merge("RGBA", (*channels, alpha))
 
 def bake_tinted_material(slot, output_directory):
+    if slot.shader_uid == 0x4787DF5D80 and slot.material_uid in {0x112673ED, 0xD01AF883}:
+        if not slot.diffuse or slot.solid_color is None:
+            raise ValueError("Castle panel paint texture or color is missing")
+
+        directory = Path(output_directory)
+        filename = f"{slot.material_uid:016X}_paint.png"
+        with Image.open(directory / slot.diffuse) as source:
+            rgba = source.convert("RGBA")
+            rgb = rgba.convert("RGB")
+            tables = [
+                round(value * channel)
+                for channel in slot.solid_color[:3]
+                for value in range(256)
+            ]
+            painted = Image.composite(rgb, rgb.point(tables), rgba.getchannel("A"))
+            painted.save(directory / filename)
+        return replace(slot, diffuse=filename, solid_color=None)
+
     if slot.shader_uid == 0x99E2C947 and slot.material_uid in LEGACY_TINT_MATERIALS:
         uniforms = dict(slot.shader_uniforms)
         marker = "ExperimentalLegacyABTintV1"
