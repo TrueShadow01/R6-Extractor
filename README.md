@@ -1,8 +1,6 @@
 # Rainbow Six Siege Forge Extractor
 
-A Windows tool for browsing Rainbow Six Siege operators and exporting them to Blender.
-
-Includes operator search, asset indexing, export, Blender 4.5 add-on installation and direct Blender launch.<br>
+A Windows tool for browsing Rainbow Six Siege assets. Preview and export operators, gadgets and environment models for Blender or search, listen to and export game audio.<br>
 <sub>Your shareholders have no jurisdiction over our curiosity.</sub>
 ![R6 Forge Extractor desktop UI](docs/images/desktop-ui.png)
 
@@ -14,12 +12,12 @@ Includes operator search, asset indexing, export, Blender 4.5 add-on installatio
 
 ## Standalone setup
 
-Requires 64-bit Windows, a local Siege installation, a compatible Oodle runtime and Blender 4.5. Python is not required for the standalone build.
+Requires 64-bit Windows, a local Rainbow Six Siege installation and a compatible Oodle runtime. Blender 4.5 is required for the Blender import workflow. The standalone build runs without a separate Python installation.
 
 1. Extract the entire release ZIP into a folder.
 2. Keep `R6ForgeExtractor.exe`, `R6Worker.exe` and `_internal` together.
 3. Launch **R6ForgeExtractor.exe**.
-4. Choose your Game Folder and Blender 4.5 executable under **Settings**.
+4. Choose your Siege installation folder under **Settings**. If you plan to open models in Blender also select your Blender 4.5 executable.
 
 ## Oodle Installation
 
@@ -61,6 +59,15 @@ Exports use:
 Export attempts every primary group-0 model and excludes alternate groups. It stops on the first failure and retains completed files. Closing the UI waits for the active indexing, export or installation operation to finish.
 
 The asset database is stored in `output/r6-assets.sqlite` beside the executables. Registry browsing does not require the database.
+
+## Find, preview and export audio
+
+1. Open the **Audio** tab. On first use, the extractor scans your Siege installation and saves the sound catalog for future sessions.
+2. Search by subtitle text, event name, ID or archive. Try `shock wire` to find Bandit tutorial dialogue.
+3. Double-click a sound to listen. Use **Pause** or the seek bar to review it.
+4. Select one or more sounds with Ctrl-click or Shift-click. Choose **WAV** for decoded audio or **WEM** for the original stream, then click **Export selected…** and choose a folder.
+
+Sounds without a readable name are listed as **Unnamed sound** and remain searchable by ID or archive. Exports are grouped into subfolders by source archive.
 
 ## Blender import
 
