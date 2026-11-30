@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (
     QApplication, QFileDialog, QLabel, QLineEdit, QListWidget,
     QListWidgetItem, QMainWindow, QPlainTextEdit, QPushButton,
     QHBoxLayout, QVBoxLayout, QSplitter, QTabWidget, QWidget,
-    QCheckBox, QMessageBox, QComboBox
+    QCheckBox, QMessageBox, QComboBox, QInputDialog
 )
 
 from src.operator_registry import read_operator_registry
@@ -32,7 +32,7 @@ from app_runtime import (
 
 class LogOutput(QPlainTextEdit):
     def appendPlainText(self, text):
-        # Isaac, separate messages. Not every chunk is a new line - Nyx
+
         cursor = self.textCursor()
         cursor.movePosition(QTextCursor.MoveOperation.End)
 
@@ -81,6 +81,8 @@ class CacheCleaner(QThread):
 class MainWindow(QMainWindow):
     def __init__(self, *, developer_mode=False):
         super().__init__()
+        audio_menu = self.menuBar().addMenu("Audio")
+        audio_menu.addAction("Extract from archive...", self.extract_audio)
         self.settings = QSettings("R6ForgeExtractor", "Desktop")
         self.worker = None
         self.preview_job_lease = None
@@ -814,6 +816,57 @@ class MainWindow(QMainWindow):
         with external_program_environment():
             started, _ = QProcess.startDetached(str(self.blender_path), arguments, str(self.blender_launch_script.parent))
         self.finish_export(started, "Blender launched, check the new window for the imported operator." if started else "Could not launch Blender.")
+
+    def extract_audio(self):
+        if self.worker is not None or self.export_process is not None:
+            self.statusBar().showMessage("Wait for the current operation to finish.")
+            return
+
+        archive, _ = QFileDialog.getOpenFileName(
+            self, "Choose an audio archive", self.game_path.text().strip(),
+            "Siege audio archives (*_soundmedia*.forge *_soundbank*.forge)"
+        )
+        if not archive:
+            return
+
+        query, accepted = QInputDialog.getText(
+            self, "Find audio", "Subtitle, event name or ID (leave blank for all)"
+        )
+        if not accepted:
+            return
+
+        limit, accepted = QInputDialog.getInt(
+            self, "Extract audio", "Maximum matching streams (0 for all matches)",
+            1, 0, 2147483647
+        )
+        if not accepted:
+            return
+
+        project = application_directory()
+        output = project / "output" / "audio"
+        destination = output / Path(archive).stem
+        self.export_decoder = codecs.getincrementaldecoder("utf-8")("replace")
+
+        def finished(exit_code, exit_status):
+            self.read_export_output(final=True)
+            ok = exit_status == QProcess.ExitStatus.NormalExit and exit_code == 0
+            message = (
+                f"Audio job finished. Output folder: {destination}"
+                if ok else f"Audio extraction failed (exit {exit_code}). See the log."
+            )
+            self.finish_export(ok, message)
+
+        self.export_process = self._create_worker_process(self.read_export_output, finished, project)
+        self.set_export_busy(True)
+        self.log.appendPlainText(f"Extracting audio from {Path(archive).name}")
+        self.statusBar().showMessage("Extracting audio...")
+        self.export_process.start(
+            worker_executable(),
+            worker_arguments("cli", [
+                "audio", archive, "-o", output,
+                "--limit", str(limit), "--search", query.strip()
+            ])
+        )
 
     def build_asset_index(self):
         if self.worker is not None or self.export_process is not None:

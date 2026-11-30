@@ -1,5 +1,6 @@
 """Extract embedded Wwise streams from Siege soundmedia and soundbank archives"""
 
+import re
 import shutil
 import struct
 
@@ -7,6 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from app_runtime import run_external
+from src.audio_names import AudioNames
 from src.parser import iter_container_offsets, map_archive, read_container
 
 def _wem_ranges(data):
@@ -74,12 +76,17 @@ def _archive_wems(archive):
 
         if "_soundmedia" in archive.stem.lower():
             for start, end in _wem_ranges(data):
-                yield f"{start:016X}", data[start:end]
+                yield f"{start:016X}", data[start:end], None
         elif "_soundbank" in archive.stem.lower():
             for offset in iter_container_offsets(data):
                 payload = read_container(data, offset)
                 for start, end in _wem_ranges(payload):
-                    yield f"{offset:016X}_{start:X}", payload[start:end]
+                    media_id = None
+                    if start >= 16 and payload[start - 16:start - 12] == b"\xa3\x11\x74\x42" and struct.unpack_from("<I", payload, start - 4)[0] == end - start:
+                        value = struct.unpack_from("<Q", payload, start - 12)[0]
+                        if value <= 0xFFFFFFFF:
+                            media_id = value
+                    yield f"{offset:016X}_{start:X}", payload[start:end], media_id
         else:
             raise ValueError("Select a Siege soundmedia or soundbank .forge file")
 
@@ -95,17 +102,34 @@ def command_audio(args):
     folder = Path(args.output).resolve() / archive.stem
     folder.mkdir(parents=True, exist_ok=True)
     count = 0
+    query = args.search.strip().casefold()
+    names = AudioNames(archive.parent)
     with TemporaryDirectory(dir=folder) as temp:
-        for name, data in _archive_wems(archive):
-            wem = Path(temp) / f"{name}.wem"
+        for key, data, media_id in _archive_wems(archive):
+            labels = names.describe(data, media_id)
+            description = " | ".join(labels)
+            if query and query not in f"{key} {description}".casefold():
+                continue
+
+            title = labels[0] if labels else ""
+            safe = re.sub(r'[<>:"/\\|?*\x00-\x1f]', " ", title)
+            safe = " ".join(safe.split())[:72].rstrip(" .")
+            stem = f"{key}_{safe}" if safe else key
+
+            # keep vgmstream's temp input path short on windows
+            wem = Path(temp) / "input.wem"
             wem.write_bytes(data)
             wav = Path(wem_to_wav(wem, exe))
-            wem.replace(folder / wem.name)
-            wav.replace(folder / wav.name)
+            wem.replace(folder / f"{stem}.wem")
+            wav.replace(folder / f"{stem}.wav")
+
             count += 1
-            print(wav.name, flush=True)
+            print(f"{stem}.wav  {description}".rstrip(), flush=True)
             if count == args.limit:
                 break
+    if query and not count:
+        print(f"No streams matched {args.search!r}")
+        return 0
 
     print(f"Decoded {count} stream(s) to {folder}")
     return 0 if count else 1

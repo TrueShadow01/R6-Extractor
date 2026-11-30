@@ -757,6 +757,7 @@ def build_parser() -> argparse.ArgumentParser:
     audio.add_argument("input", help="path to a soundmedia or soundbank .forge")
     audio.add_argument("-o", "--output", default="output/audio")
     audio.add_argument("--limit", type=int, default=0, help="maximum streams, 0 for all")
+    audio.add_argument("--search", default="", help="export streams matching subtitle text, event name, Oasis ID or archive offset")
     audio.set_defaults(handler=command_audio)
 
     scan = commands.add_parser("scan", help="inventory assets without extracting")
