@@ -193,7 +193,7 @@ ENVIRONMENT_GROUPS = {
         equipment("Barbed wire (held / undeployed)", 0x10A054868, 0x9B2CAF30, 0x389482ED, PLAYGO, 0x53984ECEF),
         equipment("Nitro cell", 0x119CF4D22, 0xC6227CBC, 0x680A8ABA, ON_DEMAND),
         equipment("Nitro cell trigger phone (handheld)", 0x53984ED15, 0x106FD48B4, 0x680A8B07, PLAYGO),
-        equipment("Bulletproof camera", 0x10463D49ED, 0x103D71009E, 0x10463D49EB, SET02),
+        equipment("Bulletproof camera", 0x10463D49ED, 0xF4FF38EE4, 0x10463D49EB, SET02, 0x10463D49CD, 0x54D9F7CE5A,),
         equipment("Observation blocker", 0x59FE711F56, 0x55610D2000, 0x5694E28DFF, ON_DEMAND),
     ),
 }

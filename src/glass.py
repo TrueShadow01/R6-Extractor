@@ -86,10 +86,10 @@ def prepare_intact_glass(model_uid, parts, slots):
             uid = slot.material_uid
 
             if camera:
-                # slots 0 and 2 share a material. only slot 0 is the full cover
-                if (index, uid) in {(2, 0x58424B429B), (1, 0x731C3554E)}:
+                housing = part.uid == 0x10463D49ED
+                if housing and uid in {0x1FEB891DA1, 0x731C3554E}:
                     continue
-                clear = index == 0 and uid == 0x58424B429B
+                clear = housing and uid == 0x12A9736EBF
             else:
                 clash_pane = model_uid == 0x60C4EE7E3B and uid == 0x6A9F01154
                 if clash_pane:
