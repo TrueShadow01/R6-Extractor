@@ -15,6 +15,10 @@ def main():
             if stream is not None and hasattr(stream, "reconfigure"):
                 stream.reconfigure(encoding="utf-8", errors="replace", write_through=True)
 
+        if worker == "audio-library":
+            from src.audio_library import worker as audio_worker
+            return audio_worker(arguments)
+
         if worker == "cli":
             from src.cli import main as cli_main
 

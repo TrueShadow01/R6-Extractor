@@ -19,6 +19,7 @@ from src.operator_registry import read_operator_registry
 from src.model import operator_model_jobs
 from src.environment import ENVIRONMENT_GROUPS, EnvironmentAsset
 from src.gadgets import Gadget, GADGETS, validate_gadget
+from desktop.audio_tab import AudioTab
 from desktop.preview_widget import PreviewWidget
 from desktop.preview_cache import CacheLease, clean_preview_cache
 from desktop.material_inspector import MaterialInspector
@@ -117,6 +118,23 @@ class MainWindow(QMainWindow):
         panels.addWidget(inspector)
         panels.setSizes([230, 650, 340])
         layout.addWidget(panels, 1)
+
+        self.audio_tab = AudioTab(self.game_path)
+        self.asset_tabs.addTab(self.audio_tab, "Audio")
+
+        def switch_workspace():
+            audio = self.asset_tabs.currentWidget() is self.audio_tab
+            self.preview.setVisible(not audio)
+            inspector.setVisible(not audio)
+            for button in (
+                self.load, self.preview_button, self.export_button,
+                self.open_button, self.blender_options_button
+            ):
+                button.setVisible(not audio)
+
+            self.blender_options_panel.setVisible(not audio and self.blender_options_button.isChecked())
+
+        self.asset_tabs.currentChanged.connect(switch_workspace)
 
         self._add_log_panel(layout)
 
@@ -429,6 +447,9 @@ class MainWindow(QMainWindow):
             item.setHidden(query not in item.text().casefold())
 
     def selected_asset(self):
+        if self.asset_tabs.currentWidget() is self.audio_tab:
+            return None
+
         if self.asset_tabs.currentWidget() is self.environment_list:
             item = self.environment_list.currentItem()
             return item.data(Qt.ItemDataRole.UserRole) if item else None
@@ -455,6 +476,9 @@ class MainWindow(QMainWindow):
         self.show_asset()
 
     def show_asset(self, index=None):
+        if self.asset_tabs.currentWidget() is self.audio_tab:
+            return
+
         asset = self.selected_asset()
         busy = self.worker is not None or self.export_process is not None
         self.ik_checkbox.setEnabled(not busy and not isinstance(asset, (Gadget, EnvironmentAsset)))
@@ -1051,6 +1075,14 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage("Closing after the current operation finishes...")
             event.ignore()
             return
+
+        if self.audio_tab.job is not None:
+            self.setProperty("closingAfterAudio", True)
+            self.statusBar().showMessage("Closing after the audio operation finishes...")
+            event.ignore()
+            return
+
+        self.audio_tab.unload()
 
         super().closeEvent(event)
 
