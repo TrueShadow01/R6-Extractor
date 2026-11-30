@@ -14,6 +14,7 @@ from typing import Iterable, Mapping
 from PIL import Image
 
 from src.skeleton import resolve_model_skeletons, source_head_bone_ids
+from src.glass import prepare_intact_glass
 from src.tint import bake_tinted_material
 from src.gltf import (
     MaterialTextures,
@@ -1866,6 +1867,7 @@ def export_model(model_uid: int, children: Mapping[int, Iterable[int]], index: A
     ) = decode_model_textures(texture_uids, index, output_directory)
 
     export_parts, material_textures = _prepare_material_slots(model_uid, parts, model_payload, texture_uids, decoded_textures)
+    export_parts, material_textures = prepare_intact_glass(model_uid, export_parts, material_textures)
 
     if model_uid in (0x119CF4D22, 0x53984ED15):
         export_parts, material_textures = _tint_nitro_phone(model_uid, model_payload, export_parts, material_textures)
@@ -1890,7 +1892,7 @@ def export_model(model_uid: int, children: Mapping[int, Iterable[int]], index: A
 
     part_count = len(parts)
     vertex_count = sum(len(part.vertices) for part in parts)
-    triangle_count = sum(len(island.faces) for part in parts for island in part.islands)
+    triangle_count = sum(len(island.faces) for part in export_parts for island in part.islands)
 
     gltf_path = write_gltf(
         model_uid,

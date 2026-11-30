@@ -54,6 +54,75 @@ def _lens_geometry_fingerprint(part):
             digest.update(struct.pack("<III", *face))
     return digest.hexdigest()
 
+_CLEAN_SHIELDS = {
+    0x3F3936A334, 0x2E78D1D7D0, 0x46B1161F22, 0x60C4EE7E3B,
+    0x5DB5BC2B2A, 0x55DC2F2157, 0x6047CFF9C4,
+}
+
+# Each ring follows the source perimeter of one rigid Clash glass section.
+_CLASH_RINGS = (
+    (19225, 19218, 19255, 19292, 19298, 19304, 19303, 19231),
+    (19877, 20538, 20539, 19662, 19625, 19622, 19617, 20845,
+     20876, 19270, 19330, 19333, 19338, 19343, 19346, 19879),
+    (20750, 20763, 20500, 19909, 19908, 19924, 20718, 20726),
+    (19519, 19510, 19555, 19595, 19599, 19603, 19604, 19529),
+    (20780, 20797, 20482, 20223, 20235, 20520, 19681, 20813),
+    (19777, 20196, 20239, 19775),
+    (20215, 20440, 20447, 20207),
+)
+
+def prepare_intact_glass(model_uid, parts, slots):
+    camera = model_uid == 0x10463D49ED
+    if not camera and model_uid not in _CLEAN_SHIELDS:
+        return parts, slots
+
+    materials = list(slots)
+    result = []
+    for part in parts:
+        islands = []
+        for island in part.islands:
+            index = island.material_id
+            slot = slots[index]
+            uid = slot.material_uid
+
+            if camera:
+                # slots 0 and 2 share a material. only slot 0 is the full cover
+                if (index, uid) in {(2, 0x58424B429B), (1, 0x731C3554E)}:
+                    continue
+                clear = index == 0 and uid == 0x58424B429B
+            else:
+                clash_pane = model_uid == 0x60C4EE7E3B and uid == 0x6A9F01154
+                if clash_pane:
+                    expected = "a645c2546b125c27c5fa1db27916daa223a074f2a9b03df5977663ebc34e0cb0"
+                    if _lens_geometry_fingerprint(part) != expected:
+                        raise ValueError("Clash shield glass geometry changed")
+
+                    faces = tuple(
+                        (ring[0], ring[i], ring[i + 1])
+                        for ring in _CLASH_RINGS
+                        for i in range(1, len(ring) - 1)
+                    )
+                    island = replace(island, faces=faces)
+                elif slot.shader_uid == 0x83A0CD9B3 or uid in {
+                    0x6A9F01154, 0x65669876F, 0x54FE600A5D,
+                    0x884C32405, 0x731C3554E,
+                }:
+                    continue
+                clear = clash_pane or uid == 0x5FD044FE69
+            if clear:
+                profile = ("ExperimentalGlassLensV1", (0.12, 0.08, 1.5))
+                materials[index] = replace(
+                    slot,
+                    diffuse=None,
+                    normal=None,
+                    specular=None,
+                    shader_textures=(),
+                    shader_uniforms=(*slot.shader_uniforms, profile),
+                )
+            islands.append(island)
+        result.append(replace(part, islands=tuple(islands)))
+    return tuple(result), tuple(materials)
+
 def _select_lens_faces(part, island, slot):
     key = (part.uid, slot.material_uid)
 
