@@ -184,6 +184,7 @@ ENVIRONMENT_GROUPS = {
         equipment("Frag grenade", 0x45CB3E5E0, 0x24F9498250, 0x13096816, PLAYGO, 0x45CB3E5DF, 0x45CB3E5DE),
         equipment("Stun grenade", 0x526B02A34, 0x9B2CAF0E, 0xCEFFD93, PLAYGO, 0x526B02A33, 0x526B02A32),
         equipment("Smoke grenade", 0x119CFDDEE, 0x9B2CAF14, 0x2E53FD9C, PLAYGO, 0x526B033E7),
+        equipment("Impact EMP grenade", 0x55610C7399, 0x55610C77C2, 0x55610C7390, PLAYGO),
     ),
     "Defender gadgets": (
         equipment("Counter-defuser device", 0x127FB5A224, 0x18754F9944, 0x127FB5A220, PLAYGO),
@@ -193,6 +194,7 @@ ENVIRONMENT_GROUPS = {
         equipment("Barbed wire (held / undeployed)", 0x10A054868, 0x9B2CAF30, 0x389482ED, PLAYGO, 0x53984ECEF),
         equipment("Nitro cell", 0x119CF4D22, 0xC6227CBC, 0x680A8ABA, ON_DEMAND),
         equipment("Nitro cell trigger phone (handheld)", 0x53984ED15, 0x106FD48B4, 0x680A8B07, PLAYGO),
+        equipment("Impact grenade", 0x88355AF39, 0x883555861, 0x88355AF3A, PLAYGO, 0x909E06285,),
         equipment("Bulletproof camera", 0x10463D49ED, 0xF4FF38EE4, 0x10463D49EB, SET02, 0x10463D49CD, 0x54D9F7CE5A,),
         equipment("Observation blocker", 0x59FE711F56, 0x55610D2000, 0x5694E28DFF, ON_DEMAND),
     ),
