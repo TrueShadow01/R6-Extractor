@@ -187,6 +187,7 @@ ENVIRONMENT_GROUPS = {
         equipment("Impact EMP grenade", 0x55610C7399, 0x55610C77C2, 0x55610C7390, PLAYGO),
     ),
     "Defender gadgets": (
+        equipment("Deployable shield (deployed)", 0x2576EB0E82, 0x3A396652CD, 0x32B5F026AB, PLAYGO),
         equipment("Counter-defuser device", 0x127FB5A224, 0x18754F9944, 0x127FB5A220, PLAYGO),
         equipment("Barricade removal crowbar", 0x53984EAB3, 0x106FC5F8A, 0x680A8CC2, PLAYGO),
         equipment("Proximity alarm", 0x1BC016173A, 0x1018C91F6D, 0x1BC0161737, SET01),

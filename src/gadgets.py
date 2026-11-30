@@ -84,6 +84,7 @@ GADGETS = (
     Gadget(0x24F948E73E, "Mozzie - Pest", 0x37802D16C0, 0x483B8EC0A8, 0x483B8EC099),
     Gadget(0x2D2B414127, "Nokk - HEL controller", 0x37802D16C3, 0x37802D1E98, 0x2C06F6BB9B),
     Gadget(0x2E78D2C22E, "Nomad - Airjab launcher", 0x37802D16C2, 0x39E97A116D, 0x2E78D2C3C0),
+    Gadget(0x23D027E29C, "Nomad - Airjab (deployed)", 0x37802D16C2, 0x39E97A116D, 0x2E78D2C3C0),
     Gadget(0x67B7BE27EC, "Noor - Launcher (loaded)", 0x679C49B955, 0x67B7BE9A52, 0x67B7BE2850),
     Gadget(0x55DC2F2157, "Osa - Talon-8 shield (deployed)", 0x55192D7613, 0x55192D8838, 0x55192D8785),
     Gadget(0x547BC75B93, "Pulse - Heartbeat Sensor", 0x37802D16C4, 0x547BC67543, 0x547BC674D9),
@@ -189,6 +190,7 @@ class _ProjectileSource:
     layout: int | None # None selectes the compact world-item layout
 
 _PROJECTILE_SOURCES = {
+    0x23D027E29C: _ProjectileSource(0x2E78D2C22E, 0x593FD3DC22, 0xB75B4226, 1, 0x23D027E347, 0),
     0x5C9F2FB16F: _ProjectileSource(0x5BC8F5214C, 0x5C9F2FB152, 0x39FF90CE, 1, 0x5C9F2FB166, 0),
     0x106FD48B3: _ProjectileSource(0x9B2CAEFC, 0x441DE0A334, 0x39FF90CE, 1, 0x441DE0A32C, 0),
     0x61F5F3362B: _ProjectileSource(0x60C4EE7E3B, 0x61F5F3362F, 0x39FF90CE, 1, 0x61F5F3362A, 0),

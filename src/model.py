@@ -1241,9 +1241,9 @@ def read_gadget_animation_endpoint(payload, clip_uid, allow_event=False):
         kind = payload[cursor]
         size, frames, keys = struct.unpack_from("<III", payload, cursor + 1)
 
-        if clip_uid == 0x10B3D0958 and bone == 0xFFFFFFD0:
+        if clip_uid in (0x10B3D0958, 0x26359C2FDF) and bone == 0xFFFFFFD0:
             if track_index != len(bones) - 1 or (kind, size, frames, keys) != (15, 7, 2, 2):
-                raise ValueError("Defuser idle event layout changed")
+                raise ValueError("Gadget endpoint event layout changed")
             break
 
         # Zero ends with a gameplay event channel not a skeletal transform
@@ -1302,6 +1302,7 @@ class _GadgetPose:
     display_upright: bool = False
 
 _GADGET_POSES = {
+    0x23D027E29C: _GadgetPose(0x26359C2FDF, (0x21A362D419,)), # Nomad's Airjab deployment
     0x10B3D0958: _GadgetPose(0x10B3D0958, (0x51190D3C8,)), # Open defuser
     0x510F6B21D: _GadgetPose(0x4DDA375, (0x510F6B21D,), allow_source_root=True, display_upright=True,), # Single wooden doorway
     0x3B6B1B84DD: _GadgetPose(0x3DC5E15D8E, (0x3D9BF49AF8,)), # Ace, unfolded
@@ -1568,6 +1569,7 @@ def resolve_retracted_montagne_parts(model_uid, parts):
 def _select_export_geometry(model_uid: int, geometry_records: tuple[AssetRecord, ...], *, source_uid: int | None) -> tuple[tuple[AssetRecord, ...], set[int] | None]:
     """Select physical meshes and return any explicit UID filter used by later stages"""
     selected_gadget_parts = {
+        0x23D027E29C: {0x21A362D419}, # Nomad's deployed Airjab
         0x650A6148DE: {0x652C34E0BA}, # Solid Snake's intact OSP pickup
         0xAF48BFE3D: {0x127FB53F50}, # Lion's flying EE-ONE-D
         0x3B6B1B84DD: {0x3D9BF49AF8}, # Ace folded charge. Exclude debris

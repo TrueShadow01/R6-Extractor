@@ -55,6 +55,7 @@ def _lens_geometry_fingerprint(part):
     return digest.hexdigest()
 
 _CLEAN_SHIELDS = {
+    0x2576EB0E82, # Standard defender deployable shield
     0x3F3936A334, 0x2E78D1D7D0, 0x46B1161F22, 0x60C4EE7E3B,
     0x5DB5BC2B2A, 0x55DC2F2157, 0x6047CFF9C4,
 }
@@ -108,7 +109,7 @@ def prepare_intact_glass(model_uid, parts, slots):
                     0x884C32405, 0x731C3554E,
                 }:
                     continue
-                clear = clash_pane or uid == 0x5FD044FE69
+                clear = clash_pane or uid in {0x5FD044FE69, 0x5C3FBDF65E}
             if clear:
                 profile = ("ExperimentalGlassLensV1", (0.12, 0.08, 1.5))
                 materials[index] = replace(
