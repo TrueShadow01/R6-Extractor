@@ -7,11 +7,11 @@ def read_skeleton_parents(payload):
     for offset in range(len(payload) - 24):
         length, kind = struct.unpack_from("<HH", payload, offset)
         start = offset + 20 + length
-        if kind == 2 and length <= 4096 and start + 12 <= len(payload) and struct.unpack_from("<I", payload, offset + 8 + length)[0] == 0x8A6E72CB and struct.unpack_from("<I", payload, start)[0] == 0x8A6E72CB:
+        if kind == 2 and length <= 4096 and start + 12 <= len(payload) and struct.unpack_from("<I", payload, offset + 8 + length)[0] == 0x74EC82B7 and struct.unpack_from("<I", payload, start)[0] == 0x74EC82B7:
             starts.append(start)
 
     results = []
-    marker = struct.pack("<I", 0x71EDFDE3)
+    marker = struct.pack("<I", 0x7435F76B)
 
     for index, start in enumerate(starts):
         count = struct.unpack_from("<I", payload, start + 8)[0]
@@ -373,7 +373,7 @@ def apply_skeleton_hierachy(document, skeletons):
             child_nodes.add(child)
 
         unresolved = sum(bone not in candidates[0] for bone in unique)
-        print(f"Skeleton hierachy: {skin['name']}: {len(parents)} parent links, {unresolved} unmapped bone IDs", flush=True)
+        print(f"Skeleton hierarchy: {skin['name']}: {len(parents)} parent links, {unresolved} unmapped bone IDs", flush=True)
 
     child_nodes.update(attach_shared_holster(document, skeletons, joint_worlds))
 

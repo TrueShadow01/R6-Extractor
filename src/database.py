@@ -270,6 +270,26 @@ def index_archive(archive: str | Path, database: str | Path, *, force: bool = Fa
     finally:
         connection.close()
 
+def prune_missing_archives(database, directory):
+    directory = Path(directory).resolve()
+    _, connection = _open_database(database)
+    try:
+        with connection:
+            rows = connection.execute("SELECT id, path FROM archives").fetchall()
+            missing = []
+            for archive_id, stored_path in rows:
+                path = Path(stored_path)
+                if path.parent != directory or path.suffix.lower() != ".forge":
+                    continue
+                try:
+                    path.stat()
+                except FileNotFoundError:
+                    missing.append((archive_id,))
+            connection.executemany("DELETE FROM archives WHERE id = ?", missing)
+        return len(missing)
+    finally:
+        connection.close()
+
 def load_asset_index(database: str | Path, uids: set[int]) -> AssetIndex:
     """Load selected UIDs from the asset index"""
 

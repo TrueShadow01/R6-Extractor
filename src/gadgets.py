@@ -14,7 +14,7 @@ class Gadget:
     appearance_uid: int
     weapon_uid: int | None = None
     equipment_slot: int = 5
-    item_type: int = 0x963A496D
+    item_type: int = 0xCBEE7AAE
 
     @property
     def model_groups(self):
@@ -37,7 +37,7 @@ GADGETS = (
     Gadget(0x000000009B2CAF2C, "Kapkan - Entry Denial Device", 0x00000037802D16B9, 0x0000005580BC9622, 0x0000005580BC9D9D),
     Gadget(0x1A736DC79, "Kapkan - Placement drill", 0x37802D16B9, 0x5580BC9622, 0x5580BC9D9D),
     Gadget(0x000000009B2CAEF8, "Twitch - Shock Drone", 0x00000037802D16D5, 0x00000037802D20F9, 0x00000041EBBDCA29),
-    Gadget(0x0000000106FC86BF, "Doc - Stim Pistol", 0x00000037802D16AA, 0x000000483B8E9E92, 0x000000483B8E9E88),
+    Gadget(0x69C22A4A35, "Doc - Heal monitor", 0x37802D16AA, 0x6A7E85F05E, 0x69C22A4A30),
     Gadget(0x0000002A4CEB7295, "IQ - Scanner", 0x00000037802D16B5, 0x00000037802D1BDB, 0x0000002A4CEB72A0),
     Gadget(0x000000009B2CAF2E, "Ash - Breaching Round Launcher", 0x00000037802D16A1, 0x000000483B8E5C27, 0x000000483B8E5C15, weapon_uid=0x00000037802CC878),
     Gadget(0x00000064935FA57D, "Thatcher - E.G.S. Disruptor", 0x00000037802D16D3, 0x000000651F0E871D, 0x0000006328827031, weapon_uid=0x00000064935FA584),
@@ -66,7 +66,7 @@ GADGETS = (
     Gadget(0x13D0BCD6A8, "Dokkaebi - Logic Bomb tablet", 0x37802D16AB, 0x4A684BE3F9, 0x4A684BE3C0),
     Gadget(0x5BA42DDF48, "Fenrir - F-NATT mine", 0x5BA42DBF7B, 0x5BA42DDF84, 0x5BA42DDF59),
     Gadget(0x4A684B14C9, "Flores - RCE-Ratero", 0x4A684AE4ED, 0x4A684B14E2, 0x4A684B1398),
-    Gadget(0x30E706D5DD, "Glaz - Flip Sight (optic)", 0x37802D16B1, 0x37802D1B2E, 0x30E706D6AF, equipment_slot=2, item_type=0x1C5C0E2D),
+    Gadget(0x30E706D5DD, "Glaz - Flip Sight (optic)", 0x37802D16B1, 0x37802D1B2E, 0x30E706D6AF, equipment_slot=2, item_type=0x24894973),
     Gadget(0x4B0AF2952A, "Goyo - Volcan canister", 0x37802D16B2, 0x5774FC72B3, 0x4B0AF29522),
     Gadget(0x27EFAE16B8, "Gridlock - Trax Stingers", 0x37802D16B3, 0x37802D1B7C, 0x395EBC189C),
     Gadget(0x59A6BD7EA9, "Grim - Kawan launcher (body)", 0x59A6BD6E6E, 0x59A6BD7FD3, 0x59A6BD7E2A, weapon_uid=0x59A6BD7EC6),
@@ -128,8 +128,8 @@ def get_gadet(uid):
     raise ValueError(f"Unsupported gadget model {uid:016X}")
 
 _GADGET_RECORD_TYPES = (
-    0x963A496D, 0x31330C03, 0x7FF0E4DF, 0x1C5C0E2D,
-    0xB75B4226, 0x116951D7, 0x39FF90CE, 0x52F685F5,
+    0xCBEE7AAE, 0x4B0F4CBE, 0xDD60D573, 0x24894973,
+    0x70A88F51, 0x1685EACB, 0xC75217ED,
 )
 
 def _read_equipped_appearance(records, gadget: Gadget):
@@ -144,7 +144,7 @@ def _read_equipped_appearance(records, gadget: Gadget):
 
     item = registry._record(records, gadget.item_uid, gadget.item_type)
     count = registry._u32(item.data, 4)
-    if gadget.item_type == 0x1C5C0E2D and count != 1:
+    if gadget.item_type == 0x24894973 and count != 1:
         raise ValueError("Primary weapon appearance relationship changed")
     if not 1 <= count <= 4096 or registry._u64(item.data, 8) != gadget.appearance_uid:
         raise ValueError("Gadget appearance changed. This mapping needs rechecking")
@@ -154,7 +154,7 @@ def _read_equipped_appearance(records, gadget: Gadget):
 
 def _read_weapon_appearance(records, weapon_uid: int, item, count: int, appearance):
     """Follow the equipped item's skin and finish to its weapon appearance"""
-    if appearance.data[29:34] != bytes.fromhex("74251f0500") or any(registry._u64(appearance.data, offset) for offset in (34, 42, 50, 58)):
+    if appearance.data[29:34] != bytes.fromhex("d561d22f00") or any(registry._u64(appearance.data, offset) for offset in (34, 42, 50, 58)):
         raise ValueError("Weapon gadget equipment appearance changed")
 
     skin_offset = 8 + count * 8 + 32 + 37
@@ -162,18 +162,18 @@ def _read_weapon_appearance(records, weapon_uid: int, item, count: int, appearan
         raise ValueError("Weapon gadget skin slot changed")
 
     skin_uid = registry._u64(item.data, skin_offset + 4)
-    skin = registry._record(records, skin_uid, 0x31330C03)
-    if len(skin.data) != 130 or registry._u32(skin.data, 4) != 0:
+    skin = registry._record(records, skin_uid, 0x4B0F4CBE)
+    if len(skin.data) != 129 or registry._u32(skin.data, 4) != 0:
         raise ValueError("Weapon gadget skin relationship changed")
 
-    finish_uid = registry._u64(skin.data, 113)
-    finish = registry._record(records, finish_uid, 0x7FF0E4DF)
+    finish_uid = registry._u64(skin.data, 112)
+    finish = registry._record(records, finish_uid, 0xDD60D573)
     finish_count = registry._u32(finish.data, 4)
     reference_bytes = finish_count * 8
-    if finish_count not in (0, 1) or len(finish.data) != 114 + reference_bytes or registry._u64(finish.data, 97 + reference_bytes) != weapon_uid:
+    if finish_count not in (0, 1) or len(finish.data) != 113 + reference_bytes or registry._u64(finish.data, 96 + reference_bytes) != weapon_uid:
         raise ValueError("Weapon gadget finish relationship changed")
 
-    weapon = registry._record(records, weapon_uid, 0x1C5C0E2D)
+    weapon = registry._record(records, weapon_uid, 0x24894973)
     if registry._u32(weapon.data, 4) != 1:
         raise ValueError("Weapon gadget appearance layout changed")
 
@@ -190,44 +190,44 @@ class _ProjectileSource:
     layout: int | None # None selectes the compact world-item layout
 
 _PROJECTILE_SOURCES = {
-    0x23D027E29C: _ProjectileSource(0x2E78D2C22E, 0x593FD3DC22, 0xB75B4226, 1, 0x23D027E347, 0),
-    0x5C9F2FB16F: _ProjectileSource(0x5BC8F5214C, 0x5C9F2FB152, 0x39FF90CE, 1, 0x5C9F2FB166, 0),
-    0x106FD48B3: _ProjectileSource(0x9B2CAEFC, 0x441DE0A334, 0x39FF90CE, 1, 0x441DE0A32C, 0),
-    0x61F5F3362B: _ProjectileSource(0x60C4EE7E3B, 0x61F5F3362F, 0x39FF90CE, 1, 0x61F5F3362A, 0),
-    0x1A736DC79: _ProjectileSource(0x9B2CAF2C, 0x56EFA1431D, 0x39FF90CE, 1, 0x1A736DC7C, None),
-    0x650A6148DE: _ProjectileSource(0x64D62E744E, 0x655B61C856, 0x39FF90CE, 1, 0x655B61C85F, None),
-    0xAF48BFE3D: _ProjectileSource(0x54C4E8C88B, 0x53E7D38DF9, 0x39FF90CE, 1, 0x53E7D39A89, None),
-    0x3B6B1B84DD: _ProjectileSource(0x3B6B1B8499, 0x5A6B9CE245, 0x39FF90CE, 1, 0x5A6B9CE24A, None),
-    0x40705E87F8: _ProjectileSource(0x40705E87F6, 0x5B38C9928C, 0x52F685F5, 2, 0x5B38C99290, 0),
-    0x27EFAE1DD9: _ProjectileSource(0x27EFAE16B8, 0x5C50FB7BA8, 0x39FF90CE, 1, 0x5C50FB7B9A, None),
-    0x6175F5EF50: _ProjectileSource(0x6047CFE767, 0x6175F5EF33, 0x39FF90CE, 1, 0x6175F5EF3F, None),
-    0x6175F5EF52: _ProjectileSource(0x6047CFE767, 0x6175F5EF2E, 0x39FF90CE, 1, 0x6175F5EF3A, None),
-    0x106FD4831: _ProjectileSource(0x9B2CAF2E, 0x5B38C8BCB2, 0xB75B4226, 2, 0x5B38C8BCBD, 0),
-    0x233A0B4871: _ProjectileSource(0x2FF67F5827, 0x5B38C91AA3, 0xB75B4226, 2, 0x5B38C91AA5, 0),
-    0x2FF67F4533: _ProjectileSource(0x2FF67F5827, 0x5B38C921AF, 0xB75B4226, 2, 0x5B38C921AE, 0),
-    0x38F88B7544: _ProjectileSource(0x38A4AB07DC, 0x5B38C98A56, 0xB75B4226, 2, 0x5B38C98A57, 0),
-    0xDEAEB76B3: _ProjectileSource(0xE7E584CB5, 0x4897532D76, 0xB75B4226, 2, 0xE7E584333, 0),
-    0x8433CF697: _ProjectileSource(0xE7E584CB5, 0x5B52EDB0E7, 0xB75B4226, 2, 0xE7E584311, 1),
-    0x69837CC04E: _ProjectileSource(0x67B7BE27EC, 0x69837CC00E, 0x116951D7, 1, 0x69837CC03D, 0),
+    0x23D027E29C: _ProjectileSource(0x2E78D2C22E, 0x593FD30BBC, 0x70A88F51, 1, 0x23D027E347, 0),
+    0x5C9F2FB16F: _ProjectileSource(0x5BC8F5214C, 0x5C9F2FB152, 0xC75217ED, 1, 0x5C9F2FB166, 0),
+    0x106FD48B3: _ProjectileSource(0x9B2CAEFC, 0x441DE0A334, 0xC75217ED, 1, 0x441DE0A32C, 0),
+    0x61F5F3362B: _ProjectileSource(0x60C4EE7E3B, 0x61F5F3362F, 0xC75217ED, 1, 0x61F5F3362A, 0),
+    0x1A736DC79: _ProjectileSource(0x9B2CAF2C, 0x56EFA1431D, 0xC75217ED, 1, 0x1A736DC7C, None),
+    0x650A6148DE: _ProjectileSource(0x64D62E744E, 0x655B61C856, 0xC75217ED, 1, 0x655B61C85F, None),
+    0xAF48BFE3D: _ProjectileSource(0x54C4E8C88B, 0x53E7D38DF9, 0xC75217ED, 1, 0x53E7D39A89, None),
+    0x3B6B1B84DD: _ProjectileSource(0x3B6B1B8499, 0x5A6B9CE245, 0xC75217ED, 1, 0x5A6B9CE24A, None),
+    0x40705E87F8: _ProjectileSource(0x40705E87F6, 0x5B38C9928C, 0x70A88F51, 2, 0x5B38C99290, 0),
+    0x27EFAE1DD9: _ProjectileSource(0x27EFAE16B8, 0x5C50FB7BA8, 0xC75217ED, 1, 0x5C50FB7B9A, None),
+    0x6175F5EF50: _ProjectileSource(0x6047CFE767, 0x6175F5EF33, 0xC75217ED, 1, 0x6175F5EF3F, None),
+    0x6175F5EF52: _ProjectileSource(0x6047CFE767, 0x6175F5EF2E, 0xC75217ED, 1, 0x6175F5EF3A, None),
+    0x106FD4831: _ProjectileSource(0x9B2CAF2E, 0x5B38C8BCAF, 0x70A88F51, 2, 0x5B38C8BCBD, 0),
+    0x233A0B4871: _ProjectileSource(0x2FF67F5827, 0x5B38C91A9F, 0x70A88F51, 2, 0x5B38C91AA5, 0),
+    0x2FF67F4533: _ProjectileSource(0x2FF67F5827, 0x5B38C9219E, 0x70A88F51, 2, 0x5B38C921AE, 0),
+    0x38F88B7544: _ProjectileSource(0x38A4AB07DC, 0x5B38C98A53, 0x70A88F51, 2, 0x5B38C98A57, 0),
+    0xDEAEB76B3: _ProjectileSource(0xE7E584CB5, 0x4897532D75, 0x70A88F51, 2, 0xE7E584333, 0),
+    0x8433CF697: _ProjectileSource(0xE7E584CB5, 0x5B52EDB0E3, 0x70A88F51, 2, 0xE7E584311, 1),
+    0x69837CC04E: _ProjectileSource(0x67B7BE27EC, 0x69837CC00E, 0x1685EACB, 1, 0x69837CC03D, 0),
 }
 
 def _appearance_models(appearance):
     return tuple(registry._u64(appearance.data, offset) for offset in (34, 42, 50, 58))
 
 def _validate_equipment_link(records, model_uid: int, appearance, source: _ProjectileSource) -> None:
-    if model_uid == 0xAF48BFE3D and registry._u64(appearance.data, 142) != source.item_uid:
+    if model_uid == 0xAF48BFE3D and registry._u64(appearance.data, 146) != source.item_uid:
         raise ValueError("Lion drone world-item reference changed")
 
-    if model_uid == 0x1A736DC79 and registry._u64(appearance.data, 134) != source.item_uid:
+    if model_uid == 0x1A736DC79 and registry._u64(appearance.data, 138) != source.item_uid:
         raise ValueError("Kapkan placement drill reference changed")
 
     if model_uid in (0x106FD48B3, 0x61F5F3362B, 0x5C9F2FB16F):
-        if registry._u64(appearance.data, 134) != source.item_uid:
+        if registry._u64(appearance.data, 138) != source.item_uid:
             raise ValueError("Equipment activator reference changed")
 
         if model_uid == 0x106FD48B3:
             breach = registry._record(records, 0x24F9498281, registry.APPEARANCE_TYPE)
-            if registry._u64(breach.data, 134) != source.item_uid:
+            if registry._u64(breach.data, 138) != source.item_uid:
                 raise ValueError("Breach charge no longer shares Thermite's activator")
 
 def _validate_projectile_model(records, model_uid: int, source: _ProjectileSource) -> None:
@@ -239,11 +239,11 @@ def _validate_projectile_model(records, model_uid: int, source: _ProjectileSourc
     if source.layout is None:
         valid_model = (
             len(appearance.data) == 55
-            and appearance.data[29:34] == bytes.fromhex("27742fd501")
+            and appearance.data[29:34] == bytes.fromhex("21fe96ae01")
             and registry._u64(appearance.data, 34) == model_uid
         )
     else:
-        layout_tag = bytes.fromhex("74251f05") + bytes((source.layout,))
+        layout_tag = bytes.fromhex("d561d22f") + bytes((source.layout,))
         valid_model = appearance.data[29:34] == layout_tag and model_uid in _appearance_models(appearance)
 
     if not valid_model:
@@ -258,10 +258,10 @@ def validate_gadget(game, gadget):
     item, count, appearance = _read_equipped_appearance(records, gadget)
 
     if gadget.uid == 0x96ED81E97:
-        if appearance.data[29:34] != bytes.fromhex("74251f0500") or tuple(registry._u64(appearance.data, n) for n in (34, 42, 50, 58)) != (0, 0x96ED81F00, 0, 0):
+        if appearance.data[29:34] != bytes.fromhex("d561d22f00") or tuple(registry._u64(appearance.data, n) for n in (34, 42, 50, 58)) != (0, 0x96ED81F00, 0, 0):
             raise ValueError("Hibana launcher appearance changed")
 
-        projectile = registry._record(records, 0x5B38C96BB5, 0xB75B4226)
+        projectile = registry._record(records, 0x5B38C96BB1, 0x70A88F51)
 
         if registry._u32(projectile.data, 4) != 2 or registry._u64(projectile.data, 8) != 0x5B38C96BB6:
             raise ValueError("Hibana pellet appearance changed")
@@ -270,16 +270,16 @@ def validate_gadget(game, gadget):
 
     if gadget.weapon_uid is not None:
         appearance = _read_weapon_appearance(records, gadget.weapon_uid, item, count, appearance)
-        valid_layouts = (bytes.fromhex("74251f0500"), bytes.fromhex("74251f0501"))
+        valid_layouts = (bytes.fromhex("d561d22f00"), bytes.fromhex("d561d22f01"))
     elif (gadget.operator_uid, gadget.item_uid, gadget.appearance_uid) in {
         (0x00000037802D16A7, 0x000000548AE78929, 0x00000054206C58AC),
         (0x00000037802D16D9, 0x000000529BBF458E, 0x000000529BBF61C4),
         (0x00000037802D16AC, 0x00000037802D1A12, 0x0000005921DEB03A),
         (0x57A0ADDBC9, 0x57A0ADFF93, 0x57A0ADFF48),
     }:
-        valid_layouts = (bytes.fromhex("74251f0501"),)
+        valid_layouts = (bytes.fromhex("d561d22f01"),)
     else:
-        valid_layouts = (bytes.fromhex("74251f0500"),)
+        valid_layouts = (bytes.fromhex("d561d22f00"),)
 
     source = _PROJECTILE_SOURCES.get(gadget.uid)
     if source is not None:

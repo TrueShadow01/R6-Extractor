@@ -32,7 +32,7 @@ def read_tint_parameters(blob):
         struct.unpack_from("<I", blob, start + offset)[0]
         for offset in (20, 88)
     ]
-    if classes != [0x3B9A54D9, 0x3B9A54D9]:
+    if classes != [0x2BB649C7, 0x2BB649C7]:
         return ()
 
     colors = [

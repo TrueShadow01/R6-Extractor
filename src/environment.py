@@ -1,4 +1,4 @@
-"""Standalone map props available in the Envirnment Tab"""
+"""Standalone map props available in the Environment Tab"""
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -12,7 +12,7 @@ class EnvironmentAsset:
     name: str
     owners: tuple[tuple[str, int], ...]
     markers: tuple[bytes, ...]
-    owner_type: int = 0xFAEB9AB4 # CCTV type
+    owner_type: int = 0xA63AB50E # CCTV type
     geometry_uid: int | None = None
     extra_meshes: tuple[int, ...] = ()
 
@@ -63,7 +63,7 @@ CCTV = EnvironmentAsset(
     markers=(
         b"BNK_S_O_GP_SecurityCam",
         # Enabled camera binding followed by its visual template UID
-        bytes.fromhex("2b80eac501001139c41400000000")
+        bytes.fromhex("f05c34c401001139c41400000000")
     ),
 )
 
@@ -72,7 +72,7 @@ DOOR_BARRICADE = EnvironmentAsset(
     name="Wooden doorway barricade (intact)",
     owners=(("datapc64_ondemand_playgo.forge", 0x106FC47D2),),
     markers=(b"Core_ReinforcementBarricade_SM", b"BarricadeDoor"),
-    owner_type=0xE261EA92,
+    owner_type=0xAA587B58,
 )
 
 WINDOW_BARRICADE = EnvironmentAsset(
@@ -80,8 +80,8 @@ WINDOW_BARRICADE = EnvironmentAsset(
     name="Wooden window barricade (intact)",
     owners=(("datapc64_ondemand_playgo.forge", 0x106FC47E0),),
     # enabled intact visual in single-window world model
-    markers=(bytes.fromhex("2b80eac50100") + (0xCF0176A1).to_bytes(8, "little"),),
-    owner_type=0xE261EA92,
+    markers=(bytes.fromhex("f05c34c40100") + (0xCF0176A1).to_bytes(8, "little"),),
+    owner_type=0xAA587B58,
 )
 
 PLANTED_DEFUSER = EnvironmentAsset(
@@ -89,7 +89,7 @@ PLANTED_DEFUSER = EnvironmentAsset(
     name="Defuser (planted)",
     owners=(("datapc64_ondemand_playgo.forge", 0x1A7366CA6),),
     markers=(b"BNK_GM_PlantBomb_Diffuser", b"BNK_S_O_GP_DefuserCase"),
-    owner_type=0xE261EA92,
+    owner_type=0xAA587B58,
 )
 
 OPEN_DEFUSER = EnvironmentAsset(
@@ -97,7 +97,7 @@ OPEN_DEFUSER = EnvironmentAsset(
     name="Defuser (open keyboard)",
     owners=(("datapc64_ondemand_playgo.forge", 0x106FD48CE),),
     markers=(b"Core_Defuser_SM",),
-    owner_type=0xE261EA92,
+    owner_type=0xAA587B58,
     geometry_uid=PLANTED_DEFUSER.uid,
 )
 
@@ -106,8 +106,8 @@ DOUBLE_DOOR_BARRICADE = EnvironmentAsset(
     name="Wooden double doorway barricade (intact)",
     owners=(("datapc64_ondemand_playgo.forge", 0x106FC47C6),),
     # enabled intact visual in the double-door world package
-    markers=(bytes.fromhex("2b80eac50100") + (0xCF016F58).to_bytes(8, "little"),),
-    owner_type=0xE261EA92,
+    markers=(bytes.fromhex("f05c34c40100") + (0xCF016F58).to_bytes(8, "little"),),
+    owner_type=0xAA587B58,
 )
 
 WALL_REINFORCEMENT = EnvironmentAsset(
@@ -115,11 +115,11 @@ WALL_REINFORCEMENT = EnvironmentAsset(
     name="Wall reinforcement (fully deployed, 2m)",
     owners=(("datapc64_ondemand_playgo.forge", 0x614D711006),),
     markers=(b"Core_ReinforcementBarricade_SM", b"Wall_Full_Height"),
-    owner_type=0xE261EA92,
+    owner_type=0xAA587B58,
 )
 
 def enabled_visual(uid):
-    return bytes.fromhex("2b80eac50100") + uid.to_bytes(8, "little")
+    return bytes.fromhex("f05c34c40100") + uid.to_bytes(8, "little")
 
 PROP_MAPS = (
     ("datapc64_onb02_tutorial_mod_playgo.forge", 0x69260940A1),
@@ -145,7 +145,7 @@ OBSERVATION_PHONE = EnvironmentAsset(
     name="Observation phone (shared)",
     owners=(("datapc64_ondemand_playgo.forge", 0x106FC5C90),),
     markers=(enabled_visual(0xBE6A0054),),
-    owner_type=0xE261EA92,
+    owner_type=0xAA587B58,
 )
 
 HATCH_REINFORCEMENT = EnvironmentAsset(
@@ -153,7 +153,7 @@ HATCH_REINFORCEMENT = EnvironmentAsset(
     name="Hatch reinforcement (fully deployed)",
     owners=(("datapc64_ondemand_playgo.forge", 0x5E8C091400),),
     markers=(enabled_visual(0x5F0654F7C9),),
-    owner_type=0xE261EA92,
+    owner_type=0xAA587B58,
 )
 
 def equipment(name, mesh, owner, visual, archive, *extra_meshes):
@@ -162,7 +162,7 @@ def equipment(name, mesh, owner, visual, archive, *extra_meshes):
         name=name,
         owners=((archive, owner),),
         markers=(enabled_visual(visual),),
-        owner_type=0xE261EA92,
+        owner_type=0xAA587B58,
         extra_meshes=extra_meshes,
     )
 

@@ -22,7 +22,7 @@ def inventory(game):
             stat = path.stat()
             stamps[path.name] = (stat.st_size, stat.st_mtime_ns)
 
-    version = json.dumps([1, str(game.resolve()), stamps], sort_keys=True)
+    version = json.dumps([2, str(game.resolve()), stamps], sort_keys=True)
     return archives, stamps, hashlib.sha256(version.encode()).hexdigest()
 
 def build_catalog(game, cache):

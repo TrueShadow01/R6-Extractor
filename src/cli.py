@@ -14,7 +14,8 @@ from src.database import (
     index_archive,
     load_asset_index,
     load_asset_names,
-    search_asset_names
+    search_asset_names,
+    prune_missing_archives
 )
 from src.operator_registry import read_operator_registry
 from src.depgraph import load_depgraph
@@ -235,6 +236,13 @@ def command_index(args: argparse.Namespace) -> int:
         print(f"    Errors: {errors}")
         for message, count in diagnostics.errors.items():
             print(f"    {count} x {message}")
+
+    if failed == 0 and total_errors == 0 and args.pattern == "*.forge":
+        source = resolve_input(args.input) if args.input is not None else game_directory()
+        if source is not None and source.is_dir():
+            removed = prune_missing_archives(database, source)
+            if removed:
+                print(f"Removed {removed} retired archives from the asset index.")
 
     print()
     print(f"Archives: {len(archives)}")
@@ -664,6 +672,16 @@ def command_models(args: argparse.Namespace) -> int:
 def _load_database_model_index(database: str | Path, uid: int, children: dict[int, list[int]]):
     dependency_uids = set(resolve_dependency_uids(uid, children))
     dependency_uids.update((0x5EC7E82135, 0x5E768B9E1A))
+
+    from src.model import SHARED_WEAPON_PARTS
+    from src.operator_registry import REGISTRY_UID
+
+    if uid in SHARED_WEAPON_PARTS:
+        dependency_uids.add(REGISTRY_UID)
+        dependency_uids.update(
+            mesh_uid for _, mesh_uid in SHARED_WEAPON_PARTS[uid]
+            if mesh_uid is not None
+        )
 
     if uid == 0x156B734234:
         dependency_uids.add(0x156B73543D)

@@ -69,13 +69,13 @@ class MaterialTests(unittest.TestCase):
                 CURRENT_SHADER_UNIFORMS,
             ),
             (
-                0x505A2021,
-                0x87CE3D94,
-                0x07CA0C90,
-                0x3B9A54D9,
-                0x7DFEB735,
-                0xD01611C7,
-                0xD8F8C3E5,
+                0xAAE211B3,
+                0x170DC9ED,
+                0x6072DD91,
+                0x2BB649C7,
+                0x9F29B3C5,
+                0x69D4CEBF,
+                0xD6B7654B,
             )
         )
 

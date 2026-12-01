@@ -73,7 +73,7 @@ def english_subtitles(game):
     if path.is_file():
         with map_archive(path) as archive:
             for record in scan_archive(path):
-                if record.file_type != 0xA0B5862C:
+                if record.file_type != 0x426ABC73:
                     continue
                 raw = read_container(archive, record.container_offset)
                 p = record.metadata.data_offset
@@ -89,7 +89,7 @@ def event_candidates(game):
     if path.is_file():
         with map_archive(path) as archive:
             for record in scan_archive(path):
-                if record.file_type not in (0x2459F3E2, 0xC3A24FA4):
+                if record.file_type not in (0xED17FEB1, 0x45AA1482):
                     continue
                 raw = read_container(archive, record.container_offset)
                 for word in set(re.findall(rb"\bPlay_[A-Za-z0-9_]+\b", raw)):

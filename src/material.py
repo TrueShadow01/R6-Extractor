@@ -14,13 +14,13 @@ from src.metadata import (
     parse_file_metadata
 )
 
-CURRENT_MATERIAL = 0x505A2021
-CURRENT_TEXTURE_MAP_SPEC = 0x87CE3D94
-CURRENT_TEXTURE_MAP = 0x07CA0C90
-CURRENT_TEXTURE_SELECTOR = 0x3B9A54D9
-CURRENT_MESH = 0x7DFEB735
-CURRENT_SHADER_DEFINES = 0xD01611C7
-CURRENT_SHADER_UNIFORMS = 0xD8F8C3E5
+CURRENT_MATERIAL = 0xAAE211B3
+CURRENT_TEXTURE_MAP_SPEC = 0x170DC9ED
+CURRENT_TEXTURE_MAP = 0x6072DD91
+CURRENT_TEXTURE_SELECTOR = 0x2BB649C7
+CURRENT_MESH = 0x9F29B3C5
+CURRENT_SHADER_DEFINES = 0x69D4CEBF
+CURRENT_SHADER_UNIFORMS = 0xD6B7654B
 
 RECOGNIZED_TYPES = {
     CURRENT_MATERIAL,
@@ -128,6 +128,13 @@ def scan_nested_entries(payload: bytes) -> tuple[NestedEntry, ...]:
             continue
 
         candidates.append((offset, metadata))
+
+    # several candidate headers can point to the same payload
+    # offsets arrive in ascending order, the last header is the shortest
+    by_data_offset = {}
+    for offset, metadata in candidates:
+        by_data_offset[offset + metadata.data_offset] = (offset, metadata)
+    candidates = sorted(by_data_offset.values())
 
     entries = []
 
@@ -571,9 +578,9 @@ def read_clothing_preview_patterns(material_blob):
         return (), ()
 
     keys = (
-        (0xB89D11A6, 0x8C9802AD5CC18D4A, 0x03A322F5, 0xEA47F3F7, 0x2E4B1B11, 0xD69C93D8, 0x2FF77BD1, 0x8C9802AD26B0A71D, 0x621DBE76),
-        (0xDA050C32, 0x8C9802AD88579D79, 0xEA7F8337, 0xB25A3C99, 0x036BCA72, 0xF4A27D27, 0x0DC9952E, 0x8C9802ADD1B0685D, 0x3A007118),
-        (0x5A5F42A7, 0x8C9802AD9F0FCEAF, 0xCF7FF6B8, 0x2E2E18AE, 0xEC865FEC, 0xCC27C964, 0x354C216D, 0x8C9802AD515555D8, 0xA674552F)
+        (0xB89D11A6, 0x94617F045CC18D4A, 0x03A322F5, 0xEA47F3F7, 0x2E4B1B11, 0xD69C93D8, 0x2FF77BD1, 0x94617F0426B0A71D, 0x621DBE76),
+        (0xDA050C32, 0x94617F0488579D79, 0xEA7F8337, 0xB25A3C99, 0x036BCA72, 0xF4A27D27, 0x0DC9952E, 0x94617F04D1B0685D, 0x3A007118),
+        (0x5A5F42A7, 0x94617F049F0FCEAF, 0xCF7FF6B8, 0x2E2E18AE, 0xEC865FEC, 0xCC27C964, 0x354C216D, 0x94617F04515555D8, 0xA674552F)
     )
     kinds = (13, 28, 10, 10, 10, 10, 10, 28, 10)
     cursor = start + 4
@@ -625,8 +632,8 @@ def apply_eye_property_overrides(material_blob, uniforms):
     """Read the verified 12-property layout used by shader 557005948D"""
 
     fields = (
-        (0x8C9802ADD1C4E883, 28, None),
-        (0x8C9802AD30F7E9F3, 28, None),
+        (0x94617F04D1C4E883, 28, None),
+        (0x94617F0430F7E9F3, 28, None),
         (0x4F6D05D9, 13, "ScleraColorWhite"),
         (0xABA880A5, 13, "ScleraColorBlack"),
         (0x53851558, 13, "IrisColorWhite"),
@@ -674,7 +681,7 @@ def apply_eye_overlay_property_overrides(material_blob, uniforms):
     fields = (
         (0x2FB94CE9, 10, "DepthScale"),
         (0x3DBB5683, 10, "FresnelExponent"),
-        (0x8C9802ADD1C4E883, 28, None)
+        (0x94617F04D1C4E883, 28, None)
     )
 
     prefix = struct.pack("<IQHIH", 3,fields[0][0], 0, 10, 0)
@@ -1062,7 +1069,7 @@ def resolve_material_texture_sets(payload: bytes, texture_uids: Collection[int],
             position += 1
 
     # Override can reference a base material outside this package
-    override_tag = struct.pack("<I", 0x73F86CAC)
+    override_tag = struct.pack("<I", 0xDA61FCA4)
     position = 0
     while True:
         position = header.find(override_tag, position)
@@ -1109,7 +1116,7 @@ def _resolve_mesh_material_slots(payload: bytes, geometry_uids: Iterable[int], m
                 raise ValueError("Truncated Noor projectile material table")
 
             geometry, count, base_material = struct.unpack_from("<QIQ", payload, geometry_offset)
-            override = struct.pack("<IIIQQ", 0xFBF80001, 0, 0x73F86CAC, 0x289DC8ED8C, 0x6885BA3B92,)
+            override = struct.pack("<IIIQQ", 0xFBF80001, 0, 0xDA61FCA4, 0x289DC8ED8C, 0x6885BA3B92,)
             source = resolved_materials.get(0x6885BA3B92)
 
             if geometry != geometry_uid or count != 1 or base_material != 0x289DC8ED8C or payload.count(override) != 1 or source is None or source.shader_uid != 0x3327005AD or not source.diffuse_uids:
@@ -1154,7 +1161,7 @@ def _resolve_mesh_material_slots(payload: bytes, geometry_uids: Iterable[int], m
                 if source is None:
                     raise ValueError("Missing Osa intact material")
                 if material_uid in {0x54469B20F4, 0x54469B20C5, 0x54469B21D4}:
-                    identity = struct.pack("<IQQ", 0x73F86CAC, material_uid, material_uid)
+                    identity = struct.pack("<IQQ", 0xDA61FCA4, material_uid, material_uid)
                     entry = material_entries.get(material_uid)
                     if payload.count(identity) != 1 or entry is None or source.shader_uid != 0x3327005AD or source.diffuse_uids or entry.data_offset + 28 > entry.end:
                         raise ValueError("Osa intact frame material changed")
@@ -1198,7 +1205,7 @@ def _resolve_mesh_material_slots(payload: bytes, geometry_uids: Iterable[int], m
 
         # Ash's launcher uses a shared placeholder in its actual slot table
         # Entity overrides occur after the mesh entries in this package
-        if geometry_uid in (0x000000053984EC3C, 0x000000053984ECF8) and parse_file_metadata(payload).uid == 0x000000009B2CAF2E:
+        if geometry_uid in (0x53984EC3C, 0x53984ECF8) and (owner_uid := parse_file_metadata(payload).uid) in (0x9B2CAF2E, 0x106FD4831, 0xE7E584CB5):
             start = mesh_entry.data_offset
             bone_count = struct.unpack_from("<I", payload, start + 8)[0]
             table = start + 21 + bone_count * 80 + 8
@@ -1207,8 +1214,9 @@ def _resolve_mesh_material_slots(payload: bytes, geometry_uids: Iterable[int], m
                 raise ValueError("Truncated Ash launcher material slots")
             count = struct.unpack_from("<I", payload, table)[0]
             slots = struct.unpack_from(f"{expected_count}Q", payload, table + 4)
-            override = struct.pack("<IQQ", 0x73F86CAC, 0x00000005F82132EC, 0x00000000A2F22E46)
-            source = resolved_materials.get(0x00000000A2F22E46)
+            finish_uid = 0xDF3034395 if owner_uid == 0xE7E584CB5 else 0xA2F22E46
+            override = struct.pack("<IQQ", 0xDA61FCA4, 0x5F82132EC, finish_uid)
+            source = resolved_materials.get(finish_uid)
             if count != expected_count or slots != (0x00000005F82132EC,) * expected_count or payload.count(override) != 1 or source is None or not source.diffuse_uids:
                 raise ValueError("Ash launcher material mapping changed")
             part_materials.append((source,) * expected_count)

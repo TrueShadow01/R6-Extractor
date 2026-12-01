@@ -54,11 +54,11 @@ TEXTURE_TYPES = {
     0xD7B5C478, # LowResTexMap
 }
 
-BONE_RECORD_TAG = 0xF8321ADC
+BONE_RECORD_TAG = 0xF29B1C2A
 BONE_RECORD_SIZE = 80
 
-POSE_GROUP_TAG = 0x09EB30B6
-POSE_TRANSFORM_TAG = 0xD3344438
+POSE_GROUP_TAG = 0x331B8903
+POSE_TRANSFORM_TAG = 0xF7FBC4DB
 POSE_ENTRY_PREFIX_SIZE = 9
 POSE_TRANSFORM_SIZE = 45
 
@@ -327,7 +327,7 @@ def _default_joint_node_matrices(binding: MeshBinding) -> tuple[tuple[float, ...
 
 def align_holster_root(payload, offset, bindings, matrix):
     """Place a holster subtree in the matching body root's frame"""
-    marker = struct.pack("<I", 0x71EDFDE3)
+    marker = struct.pack("<I", 0x7435F76B)
     seen = set()
 
     while True:
@@ -366,7 +366,7 @@ def align_holster_root(payload, offset, bindings, matrix):
         raise ValueError("Truncated holster root pose")
 
     tag, zero, pose_type = struct.unpack_from("<III", payload, offset + 10)
-    if (tag & 0xFFFF0000) != 0xFBF80000 or zero or pose_type != 0x8D37C90B:
+    if (tag & 0xFFFF0000) != 0xFBF80000 or zero or pose_type != 0x49BD46F3:
         raise ValueError("Unsupported holster root pose")
 
     values = struct.unpack_from("16f", payload, offset + 22)
@@ -399,7 +399,7 @@ def resolve_holster_binding(payload, bindings):
     if not any(bone_id in graph for graph in graphs):
         raise ValueError("Shared holster has no package-owned skeleton")
 
-    signature = struct.pack("<II", 0x71EDFDE3, bone_id)
+    signature = struct.pack("<II", 0x7435F76B, bone_id)
     cursor = 0
     matrices = []
 
@@ -415,7 +415,7 @@ def resolve_holster_binding(payload, bindings):
             continue
 
         marker, zero, kind = struct.unpack_from("<III", payload, offset + 18)
-        if (marker & 0xFFFF0000) != 0xFBF80000 or zero or kind != 0x8D37C90B:
+        if (marker & 0xFFFF0000) != 0xFBF80000 or zero or kind != 0x49BD46F3:
             continue
 
         values = struct.unpack_from("<16f", payload, offset + 30)
@@ -444,7 +444,7 @@ def resolve_static_attachment_bindings(payload, bindings):
     """Place single-bone attachments using their embedded global pose"""
 
     resolved = dict(bindings)
-    skeleton_type = 0x8A6E72CB
+    skeleton_type = 0x74EC82B7
 
     for entry in scan_nested_entries(payload):
         if entry.metadata.file_type != CURRENT_MESH:
@@ -484,7 +484,7 @@ def resolve_static_attachment_bindings(payload, bindings):
             raise ValueError("Ambiguous attachment skeleton")
 
         bone_id = binding.bone_ids[0]
-        signature = struct.pack("<II", 0x71EDFDE3, bone_id)
+        signature = struct.pack("<II", 0x7435F76B, bone_id)
         cursor = skeleton_starts[0] + 4
         poses = []
 
@@ -501,7 +501,7 @@ def resolve_static_attachment_bindings(payload, bindings):
                 continue
 
             marker, zero, kind = struct.unpack_from("<III", blob, offset + 18)
-            if (marker & 0xFFFF0000) != 0xFBF80000 or zero or kind != 0x8D37C90B:
+            if (marker & 0xFFFF0000) != 0xFBF80000 or zero or kind != 0x49BD46F3:
                 continue
 
             values = struct.unpack_from("<16f", blob, offset + 30)
@@ -562,7 +562,7 @@ def resolve_doc_stim_binding(payload, bindings):
         if len(matches) != 1:
             raise ValueError("Gadget projectile skeleton attachment changed")
 
-        signature = struct.pack("<II", 0x71EDFDE3, bone_id)
+        signature = struct.pack("<II", 0x7435F76B, bone_id)
         offset = payload.find(signature)
         if offset < 0 or payload.find(signature, offset + 1) >= 0:
             raise ValueError("Missing or ambiguous gadget projectile pose")
@@ -572,7 +572,7 @@ def resolve_doc_stim_binding(payload, bindings):
             raise ValueError("Unsupported gadget projectile parent record")
 
         marker, zero, kind = struct.unpack_from("<III", payload, offset + 18)
-        if (marker & 0xFFFF0000) != 0xFBF80000 or zero or kind != 0x8D37C90B:
+        if (marker & 0xFFFF0000) != 0xFBF80000 or zero or kind != 0x49BD46F3:
             raise ValueError("Unsupported gadget projectile pose layout")
 
         values = struct.unpack_from("<16f", payload, offset + 30)
@@ -656,19 +656,19 @@ def is_auxiliary_only_model(payload):
         metadata = parse_file_metadata(payload)
         data = payload[metadata.data_offset:]
 
-        if metadata.file_type != 0x590E73FB or len(data) < 318:
+        if metadata.file_type != 0x3A072DC1 or len(data) < 318:
             return False
-        if struct.unpack_from("<II", data, 0) != (0x590E73FB, 1):
+        if struct.unpack_from("<II", data, 0) != (0x3A072DC1, 1):
             return False
-        if struct.unpack_from("<III", data, 176) != (1, 0x2CECF817, 0x544E82E0):
+        if struct.unpack_from("<III", data, 176) != (1, 0x2CECF817, 0x978E10DA):
             return False
-        if struct.unpack_from("<III", data, 236) != (1, 1, 0x544E82E0):
+        if struct.unpack_from("<III", data, 236) != (1, 1, 0x978E10DA):
             return False
         if any(struct.unpack_from("<Q", data, offset)[0] != metadata.uid for offset in (220, 281)):
             return False
 
         child = parse_file_metadata(data[294:])
-        if child.file_type != 0x544E82E0 or child.uid == 0:
+        if child.file_type != 0x978E10DA or child.uid == 0:
             return False
         if struct.unpack_from("<Q", data, 256)[0] != child.uid:
             return False
@@ -1212,12 +1212,12 @@ def resolve_export_material_textures(texture_sets: Iterable[MaterialTextureSet],
 
 def read_gadget_animation_endpoint(payload, clip_uid, allow_event=False):
     """Read the final skeletal samples of the inspected gadget clips"""
-    signature = struct.pack("<IQI", 0x47B2697D, clip_uid, 0x47B2697D)
+    signature = struct.pack("<IQI", 0x952027C1, clip_uid, 0x952027C1)
     offset = payload.find(signature)
     if offset < 0 or payload.find(signature, offset + 1) >= 0:
         raise ValueError("Missing or ambiguous gadget animation")
 
-    marker = struct.pack("<I", 0x6FC3B59D)
+    marker = struct.pack("<I", 0x7A685EF7)
     first = payload.find(marker, offset + 12)
     if first < offset + 24:
         raise ValueError("Missing gadget animation channel directory")
@@ -1228,16 +1228,18 @@ def read_gadget_animation_endpoint(payload, clip_uid, allow_event=False):
 
     bones = []
     for index in range(count):
-        entry = first + index * 16
-        if payload[entry:entry + 4] != marker or entry + 16 > len(payload):
+        entry = first + index * 17
+        if entry + 17 > len(payload) or payload[entry:entry + 4] != marker:
             raise ValueError("Gadget animation channel directory changed")
         bones.append(struct.unpack_from("<I", payload, entry + 4)[0])
 
-    cursor = first + (count - 1) * 16 + 51
+    cursor = first + (count - 1) * 17 + 60
     channels = {}
     for track_index, bone in enumerate(bones):
         if cursor + 13 > len(payload):
             raise ValueError("Truncated gadget animation track")
+        if struct.unpack_from("<I", payload, cursor - 4)[0] != track_index:
+            raise ValueError("Gadget animation track index changed")
         kind = payload[cursor]
         size, frames, keys = struct.unpack_from("<III", payload, cursor + 1)
 
@@ -1290,7 +1292,7 @@ def read_gadget_animation_endpoint(payload, clip_uid, allow_event=False):
             raise ValueError("Duplicate gadget animation bone channel")
 
         channels[bone][kind] = values
-        cursor = end
+        cursor = end + 4
     return channels
 
 @dataclass(frozen=True)
@@ -1314,7 +1316,7 @@ _GADGET_POSES = {
 }
 
 def _read_gadget_bone_matrix(payload: bytes, bone: int, *, is_root: bool) -> tuple[float, ...]:
-    signature = struct.pack("<II", 0x71EDFDE3, bone)
+    signature = struct.pack("<II", 0x7435F76B, bone)
     kind = 3 if is_root else 2
     match = None
     offset = payload.find(signature)
@@ -1333,7 +1335,7 @@ def _read_gadget_bone_matrix(payload: bytes, bone: int, *, is_root: bool) -> tup
         raise ValueError("Gadget state bone layout changed")
 
     tag, reserved, pose_type = struct.unpack_from("<III", payload, pose_offset - 12)
-    if (tag & 0xFFFF0000) != 0xFBF80000 or reserved != 0 or pose_type != 0x8D37C90B:
+    if (tag & 0xFFFF0000) != 0xFBF80000 or reserved != 0 or pose_type != 0x49BD46F3:
         raise ValueError("Unsupported gadget state bone pose")
 
     values = struct.unpack_from("<16f", payload, pose_offset)
@@ -1493,7 +1495,7 @@ def resolve_gridlock_bindings(model_uid, payload, bindings):
             if graph.get(bone) != parent:
                 raise ValueError("Gridlock source bone ancestry changed")
 
-            signature = struct.pack("<II", 0x71EDFDE3, bone)
+            signature = struct.pack("<II", 0x7435F76B, bone)
             offset = payload.find(signature)
             if offset < 0 or payload.find(signature, offset + 1) >= 0:
                 raise ValueError("Missing or ambiguous Gridlock global pose")
@@ -1503,7 +1505,7 @@ def resolve_gridlock_bindings(model_uid, payload, bindings):
                 raise ValueError("Unsupported Gridlock pose parent record")
 
             marker, zero, kind = struct.unpack_from("<III", payload, offset + 18)
-            if (marker & 0xFFFF0000) != 0xFBF80000 or zero or kind != 0x8D37C90B:
+            if (marker & 0xFFFF0000) != 0xFBF80000 or zero or kind != 0x49BD46F3:
                 raise ValueError("Unsupported Gridlock global pose layout")
 
             values = struct.unpack_from("<16f", payload, offset + 30)
@@ -1755,7 +1757,7 @@ def _prepare_material_slots(model_uid: int, parts: tuple[MeshPart, ...], model_p
 def _tint_nitro_phone(model_uid, payload, parts, slots):
     handheld = model_uid == 0x53984ED15
     instance_uid = 0x5604AA30E2 if handheld else 0x5604AA303B
-    marker = struct.pack("<QIHI", instance_uid, 0xAE6BF843, 1, 4)
+    marker = struct.pack("<QIHI", instance_uid, 0x1C5EE5B7, 1, 4)
     if payload is None or payload.count(marker) != 1:
         raise ValueError("Nitro Phone instance color record changed")
 
@@ -1808,22 +1810,66 @@ def _tint_nitro_phone(model_uid, payload, parts, slots):
     )
     islands += (replace(island, material_id=len(slots), faces=tuple(shell_faces)),)
     return (replace(part, islands=islands),), slots + (blue,)
- 
+
+SHARED_WEAPON_PARTS = {
+    # Embedded registry record -> compiled geometry, Skeletons have no mesh UID
+    0x9B2CAF2E: (
+        (0xA2F22E57, 0x53984ECF8),
+        (0xA2F23073, 0x53984EC3C),
+        (0xA2F22E68, None),
+    ),
+    0x106FD4831: ((0xA2F23073, 0x53984EC3C),),
+    0xE7E584CB5: ((0xA2F23073, 0x53984EC3C),),
+}
+
+def include_shared_weapon_parts(model_uid, payload, children, index):
+    from src import operator_registry as registry
+    from src.metadata import parse_file_metadata
+
+    owner = index.primary(registry.REGISTRY_UID)
+    if owner is None or payload is None:
+        raise ValueError("Shared weapon source is missing from the asset index")
+
+    skeleton_type = 0x74EC82B7
+    records = registry._read_records(owner.archive, extra_types=(CURRENT_MESH, skeleton_type))
+    raw = load_asset_payload(owner)
+    fragments = []
+    geometry = list(children.get(model_uid, ()))
+
+    for uid, mesh_uid in SHARED_WEAPON_PARTS[model_uid]:
+        kind = skeleton_type if mesh_uid is None else CURRENT_MESH
+        entry = registry._record(records, uid, kind)
+        if entry.container_offset != owner.container_offset or struct.pack("<Q", uid) not in payload:
+            raise ValueError(f"Unverified shared weapon reference {uid:016X}")
+
+        start = entry.payload_offset
+        header = parse_file_metadata(raw[start:start + 4116])
+        if (header.uid, header.file_type) != (uid, kind):
+            raise ValueError(f"Shared weapon header changed for {uid:016X}")
+        fragment = raw[start:start + header.data_offset + len(entry.data)]
+
+        if mesh_uid is not None:
+            if set(read_mesh_bindings(fragment)) != {mesh_uid}:
+                raise ValueError(f"Shared mesh binding changed for {uid:016X}")
+            geometry.append(mesh_uid)
+        fragments.append(fragment)
+
+    return payload + b"".join(fragments), {**children, model_uid: geometry}
+
 def export_model(model_uid: int, children: Mapping[int, Iterable[int]], index: AssetIndex, output_directory: str | Path, *, source_uid: int | None = None) -> ModelExportResult:
     """Resolve the selected meshes, materials and skeletons then write glTF"""
     output_directory = Path(output_directory).resolve()
     output_directory.mkdir(parents=True, exist_ok=True)
 
     owner_uid = model_uid if source_uid is None else source_uid
+    model_record = index.primary(owner_uid)
+    model_payload = load_asset_payload(model_record) if model_record is not None else None
+
+    if model_uid in SHARED_WEAPON_PARTS:
+        model_payload, children = include_shared_weapon_parts(model_uid, model_payload, children, index)
+
     geometry_records = resolve_geometry_records(owner_uid, children, index)
     geometry_records, selected_gadget_parts = _select_export_geometry(model_uid, geometry_records, source_uid=source_uid)
-    model_record = index.primary(owner_uid)
-    model_payload = (
-        load_asset_payload(model_record)
-        if model_record is not None
-        else None
-    )
-
     mesh_bindings = _prepare_mesh_bindings(model_uid, model_payload, index, selected_gadget_parts)
 
     parts = decode_mesh_parts(geometry_records, mesh_bindings)
