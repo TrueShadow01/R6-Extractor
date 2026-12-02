@@ -10,8 +10,31 @@ from src.audio_names import english_subtitles
 class EliteOutfit:
     operator_uid: int
     name: str
-    body_item_uid: int
-    head_item_uid: int
+    body: registry.DefaultPart
+    head: registry.DefaultPart
+
+    @property
+    def body_item_uid(self) -> int:
+        return self.body.item_uid
+
+    @property
+    def head_item_uid(self) -> int:
+        return self.head.item_uid
+
+def _elite_part(item_uid, appearance):
+    data = appearance.data
+    if data[29:34] != bytes.fromhex("d561d22f01") or data[74:79] != b"\x03" * 5:
+        raise ValueError(f"Unknown Elite appearance layout {appearance.uid:016X}")
+
+    count = registry._u32(data, 79)
+    if not 1 <= count <= 4096:
+        raise ValueError(f"Invalid Elite model count in {appearance.uid:016X}")
+
+    primary = registry._unpack(f"<{count}Q", data, 83)
+    if 0 in primary:
+        raise ValueError(f"Null Elite model UID in {appearance.uid:016X}")
+
+    return registry.DefaultPart(item_uid, appearance.uid, (primary,))
 
 def read_elite_outfits(game: str | Path) -> tuple[EliteOutfit, ...]:
     game = Path(game)
@@ -64,7 +87,7 @@ def read_elite_outfits(game: str | Path) -> tuple[EliteOutfit, ...]:
                 raise ValueError(f"Unknown Elite UI layout {ui_uid:016X}")
 
             appearance_uid = registry._u64(data, 8)
-            registry._record(records, appearance_uid, registry.APPEARANCE_TYPE)
+            appearance = registry._record(records, appearance_uid, registry.APPEARANCE_TYPE)
 
             if key not in strings:
                 raise ValueError(f"Missing English outfit name {key:016X}")
@@ -76,7 +99,7 @@ def read_elite_outfits(game: str | Path) -> tuple[EliteOutfit, ...]:
             if item.file_type in parts:
                 raise ValueError(f"Duplicate Elite outfit part for {owner:016X}: {name}")
 
-            parts[item.file_type] = item.uid
+            parts[item.file_type] = _elite_part(item.uid, appearance)
 
     outfits = []
     for (owner, name), parts in sorted(pairs.items()):
