@@ -50,6 +50,22 @@ def main():
             prepare_preview(game, asset.uid, operator=asset)
             return 0
 
+        if worker == "elite-preview":
+            from desktop.preview_cache import prepare_preview
+            from src.elite_skins import read_elite_outfits
+
+            if len(arguments) != 2:
+                raise ValueError("Elite preview requires a game folder and outfit UID")
+
+            game, raw_uid = arguments
+            uid = int(raw_uid, 16)
+            matches = [outfit for outfit in read_elite_outfits(game) if outfit.uid == uid]
+            if len(matches) != 1:
+                raise ValueError(f"Unknown or ambiguous Elite outfit {uid:016X}")
+
+            prepare_preview(game, uid, operator=matches[0])
+            return 0
+
         if worker == "gadget-preview":
             from src.gadgets import get_gadet, validate_gadget
             from desktop.preview_cache import prepare_preview

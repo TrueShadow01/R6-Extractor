@@ -14,6 +14,11 @@ class EliteOutfit:
     head: registry.DefaultPart
 
     @property
+    def uid(self) -> int:
+        """Stable selection ID for preview cache and completed exports"""
+        return self.body.item_uid
+
+    @property
     def body_item_uid(self) -> int:
         return self.body.item_uid
 

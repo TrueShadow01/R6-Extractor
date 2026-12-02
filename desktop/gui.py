@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
 )
 
 from src.operator_registry import read_operator_registry
+from src.elite_skins import EliteOutfit, read_elite_outfits
 from src.model import operator_model_jobs
 from src.environment import ENVIRONMENT_GROUPS, EnvironmentAsset
 from src.gadgets import Gadget, GADGETS, validate_gadget
@@ -49,7 +50,7 @@ class LogOutput(QPlainTextEdit):
         self.ensureCursorVisible()
 
 class RegistryLoader(QThread):
-    loaded = Signal(object)
+    loaded = Signal(object, object, str)
     failed = Signal(object)
 
     def __init__(self, archive, parent=None):
@@ -58,7 +59,13 @@ class RegistryLoader(QThread):
 
     def run(self):
         try:
-            self.loaded.emit(read_operator_registry(self.archive))
+            operators = read_operator_registry(self.archive)
+            try:
+                outfits = read_elite_outfits(self.archive.parent)
+            except (OSError, ValueError) as error:
+                self.loaded.emit(operators, (), f"Elite outfits unavailable: {error}")
+            else:
+                self.loaded.emit(operators, outfits, "")
         except Exception as error:
             self.failed.emit(f"{type(error).__name__}: {error}")
 
@@ -88,6 +95,7 @@ class MainWindow(QMainWindow):
         self.worker = None
         self.preview_job_lease = None
         self.export_process = None
+        self.elites_by_operator = {}
         self.registry_game_path = None
         self.complete_exports = self.load_completed_exports()
         self.blender_path = Path(r"C:\Program Files\Blender Foundation\Blender 4.5\blender.exe")
@@ -300,8 +308,8 @@ class MainWindow(QMainWindow):
         operator_layout.addWidget(QLabel("Model"))
         self.asset_selector = QComboBox()
         self.asset_selector.setObjectName("inspectorLayers")
-        self.asset_selector.addItem("Operator model", None)
-        self.asset_selector.setToolTip("Choose the Operator model or one of its supported gadget models.")
+        self.asset_selector.addItem("Default Outfit", None)
+        self.asset_selector.setToolTip("Choose the Default Outfit, an Elite outfit or a Gadget.")
         self.asset_selector.currentIndexChanged.connect(self.show_asset)
         operator_layout.addWidget(self.asset_selector)
 
@@ -404,7 +412,13 @@ class MainWindow(QMainWindow):
         self.worker.finished.connect(self.load_finished)
         self.worker.start()
 
-    def registry_loaded(self, operators):
+    def registry_loaded(self, operators, outfits, warning):
+        self.elites_by_operator = {}
+        for outfit in outfits:
+            self.elites_by_operator.setdefault(outfit.operator_uid, []).append(outfit)
+        if warning:
+            self.log.appendPlainText(warning)
+
         self.registry_game_path = Path(self.game_path.text().strip()).resolve()
         self.operators.clear()
         for operator in sorted(operators, key=lambda item: item.name.casefold()):
@@ -413,7 +427,7 @@ class MainWindow(QMainWindow):
             self.operators.addItem(item)
 
         self.filter_operators(self.search.text())
-        message = f"Loaded {len(operators)} operators."
+        message = f"Loaded {len(operators)} operators and {len(outfits)} Elite outfits."
         self.log.appendPlainText(message)
         self.statusBar().showMessage(message)
 
@@ -463,10 +477,12 @@ class MainWindow(QMainWindow):
         self.asset_selector.blockSignals(True)
         try:
             self.asset_selector.clear()
-            self.asset_selector.addItem("Operator model", None)
+            self.asset_selector.addItem("Default Outfit", None)
 
             if item is not None:
                 operator = item.data(Qt.ItemDataRole.UserRole)
+                for outfit in self.elites_by_operator.get(operator.uid, ()):
+                    self.asset_selector.addItem(f"Elite - {outfit.name}", outfit)
                 for gadget in GADGETS:
                     if gadget.operator_uid == operator.uid:
                         self.asset_selector.addItem(gadget.name, gadget)
@@ -509,7 +525,10 @@ class MainWindow(QMainWindow):
                 "Blender keeps the source gadget rig. Operator IK is disabled.",
             ]
         else:
-            lines = [asset.name, f"Operator UID: {asset.uid:016X}"]
+            owner_uid = asset.operator_uid if isinstance(asset, EliteOutfit) else asset.uid
+            lines = [asset.name, f"Operator UID: {owner_uid:016X}"]
+            if isinstance(asset, EliteOutfit):
+                lines.append(f"Outfit UID: {asset.uid:016X}")
             for label, part in (("Head", asset.head), ("Body", asset.body)):
                 lines.extend([
                     "", label,
@@ -566,6 +585,10 @@ class MainWindow(QMainWindow):
         if not folder:
             return
         self.settings.setValue("export_directory", folder)
+
+        export_name = operator.name
+        if isinstance(operator, EliteOutfit):
+            export_name = f"{self.operators.currentItem().text()} - {operator.name}"
 
         folder_name = "".join(
             "_" if character in '<>:"/\\|?*' or ord(character) < 32 else character
@@ -962,6 +985,8 @@ class MainWindow(QMainWindow):
             preview_worker = "environment-preview"
         elif isinstance(operator, Gadget):
             preview_worker = "gadget-preview"
+        elif isinstance(operator, EliteOutfit):
+            preview_worker = "elite-preview"
         else:
             preview_worker = "preview"
 
