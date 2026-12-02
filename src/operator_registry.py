@@ -100,6 +100,11 @@ def _read_records(archive: Path, *, extra_types=()) -> dict[int, list[RegistryRe
                 if file_type and file_type == repeated_type:
                     headers.append((offset, type_offset + 12, file_type, uid))
 
+            # multiple candidate headers can point to the same record data
+            # last candidate has the shortest header
+            by_start = {header[1]: header for header in headers}
+            headers = sorted(by_start.values())
+
             for index, (offset, start, file_type, uid) in enumerate(headers):
                 if not uid or file_type not in keep_types:
                     continue
