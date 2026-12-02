@@ -917,6 +917,25 @@ def write_gltf(model_uid: int, parts: Iterable[MeshPartLike], output_directory: 
         specular=specular
     )
 
+    def add_clothing_metallic_roughness(filename):
+        source_path = output_directory / filename
+        if not source_path.is_file():
+            return None
+
+        map_name = f"{source_path.stem}_metallic_roughness.png"
+        if map_name not in texture_cache:
+            with Image.open(source_path) as source:
+                red, green, _ = source.convert("RGB").split()
+
+            roughness = green.point(lambda value: 255 - value)
+            metalness = red.point([
+                round(255 * (value / 255) ** 2.2) for value in range(256)
+            ])
+            neutral = Image.new("L", red.size, 255)
+            packed = Image.merge("RGB", (neutral, roughness, metalness))
+            packed.save(output_directory / map_name, compress_level=3)
+        return add_texture(map_name)
+
     def uses_alpha(filename: str) -> bool:
         path = output_directory / filename
 
@@ -965,6 +984,14 @@ def write_gltf(model_uid: int, parts: Iterable[MeshPartLike], output_directory: 
         _apply_gadget_surface(material, model_uid, slot_textures)
         _apply_gadget_optics(material, model_uid, slot_textures)
         _set_glass_base_texture(material, slot_textures, output_directory, texture_cache, add_texture)
+
+        if slot_textures.shader_uid == 0x1397A32F38 and slot_textures.specular and material["alphaMode"] == "OPAQUE":
+            index = add_clothing_metallic_roughness(slot_textures.specular)
+            if index is not None:
+                pbr["metallicRoughnessTexture"] = {"index": index}
+                pbr["metallicFactor"] = 1.0
+                pbr["roughnessFactor"] = 1.0
+
         materials.append(material)
 
     document = {

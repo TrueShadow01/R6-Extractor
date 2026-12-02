@@ -496,26 +496,38 @@ def apply_packed_material_preview(material, principled, extras, gltf_path):
     separate.location = (x - 350, y - 500)
     links.new(texture.outputs["Color"], separate.inputs["Color"])
 
-    roughness = nodes.new("ShaderNodeMath")
-    roughness.name = "Siege Roughness"
-    roughness.label = "1 - Glossiness"
-    roughness.operation = "SUBTRACT"
-    roughness.inputs[0].default_value = 1.0
-    roughness.location = (x - 120, y - 600)
-    links.new(separate.outputs["Green"], roughness.inputs[1])
-    links.new(roughness.outputs["Value"], principled.inputs["Roughness"])
+    roughness_links = principled.inputs["Roughness"].links
+    metallic_links = principled.inputs["Metallic"].links
+    use_gltf_map = (
+        shader_uid == "0000001397A32F38"
+        and bool(roughness_links and metallic_links)
+        and roughness_links[0].from_node.type == "SEPARATE_COLOR"
+        and roughness_links[0].from_node == metallic_links[0].from_node
+        and roughness_links[0].from_socket.name == "Green"
+        and metallic_links[0].from_socket.name == "Blue"
+    )
 
-    metalness = separate.outputs["Red"]
-    if uses_reflectance:
-        decode = nodes.new("ShaderNodeMath")
-        decode.name = "Siege Metalness Decode"
-        decode.label = "Packed R ^ 2.2"
-        decode.operation = "POWER"
-        decode.inputs[1].default_value = 2.2
-        decode.location = (x - 120, y - 450)
-        links.new(metalness, decode.inputs[0])
-        metalness = decode.outputs["Value"]
-    links.new(metalness, principled.inputs["Metallic"])
+    if not use_gltf_map:
+        roughness = nodes.new("ShaderNodeMath")
+        roughness.name = "Siege Roughness"
+        roughness.label = "1 - Glossiness"
+        roughness.operation = "SUBTRACT"
+        roughness.inputs[0].default_value = 1.0
+        roughness.location = (x - 120, y - 600)
+        links.new(separate.outputs["Green"], roughness.inputs[1])
+        links.new(roughness.outputs["Value"], principled.inputs["Roughness"])
+
+        metalness = separate.outputs["Red"]
+        if uses_reflectance:
+            decode = nodes.new("ShaderNodeMath")
+            decode.name = "Siege Metalness Decode"
+            decode.label = "Packed R ^ 2.2"
+            decode.operation = "POWER"
+            decode.inputs[1].default_value = 2.2
+            decode.location = (x - 120, y - 450)
+            links.new(metalness, decode.inputs[0])
+            metalness = decode.outputs["Value"]
+        links.new(metalness, principled.inputs["Metallic"])
 
     if not uses_reflectance:
         return
