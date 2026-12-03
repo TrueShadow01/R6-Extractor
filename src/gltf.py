@@ -512,6 +512,28 @@ def _apply_material_approximations(material: dict, slot: MaterialTextures, extra
             material["name"] += "_Approx_Source_Color"
             extras["siegeMaterialApproximation"] = "Source A/B colors and head color. Approximate legacy tint and texture modulation."
 
+_HAIR_ALPHA_GAINS = {
+    # Default Hibana
+    (0x156B7341CD, 0x75D0E1C70, 0x3051C028, "000000075D0E171C.png"): 2.4,
+    # Twitch — Maquis
+    (0x19B2176521, 0x8D608AB07, 0x3051C028, "00000008D608AB20.png"): 1.6,
+}
+
+def _hair_base_color_slot(model_uid, slot, directory):
+    key = (model_uid, slot.material_uid, slot.shader_uid, slot.diffuse)
+    gain = _HAIR_ALPHA_GAINS.get(key)
+    if gain is None:
+        return slot, None
+
+    source = directory / slot.diffuse
+    output = source.with_name(f"{source.stem}_hair_alpha.png")
+    with Image.open(source) as image:
+        rgba = image.convert("RGBA")
+    lut = [min(255, round(value * gain)) for value in range(256)]
+    rgba.putalpha(rgba.getchannel("A").point(lut))
+    rgba.save(output, compress_level=3)
+    return replace(slot, diffuse=output.name), gain
+
 def _has_graded_hair_alpha(material, slot, directory):
     if material["alphaMode"] != "MASK" or not slot.diffuse or not slot.specular:
         return False
@@ -1019,7 +1041,8 @@ def write_gltf(model_uid: int, parts: Iterable[MeshPartLike], output_directory: 
             and 0 < material_id < len(material_textures)
             and material_textures[material_id - 1].shader_uid in HIDDEN_BY_DEFAULT_SHADER_UIDS
         )
-        material = _build_base_material(model_uid, material_id, slot_textures, add_texture, uses_alpha, paired_transition=paired_transition)
+        base_slot, hair_gain = _hair_base_color_slot(model_uid, slot_textures, output_directory)
+        material = _build_base_material(model_uid, material_id, base_slot, add_texture, uses_alpha, paired_transition=paired_transition)
         pbr = material["pbrMetallicRoughness"]
 
         if slot_textures.material_uid == 0x00000001134CB4E0 and slot_textures.shader_uid == 0x000000003BD13B9E and slot_textures.diffuse == "0000000C9C9CCB4F.png":
@@ -1031,6 +1054,12 @@ def write_gltf(model_uid: int, parts: Iterable[MeshPartLike], output_directory: 
 
         _write_shader_metadata(material, slot_textures)
         _apply_hair_coverage(material, slot_textures, output_directory)
+
+        if hair_gain is not None:
+            material["extras"]["siegeMaterialApproximation"] = (
+                f"Reference-matched hair coverage. Source alpha scaled by {hair_gain:g}."
+            )
+
         _apply_static_display(material, model_uid, slot_textures)
         _apply_gadget_surface(material, model_uid, slot_textures)
         _apply_gadget_optics(material, model_uid, slot_textures)
