@@ -168,7 +168,8 @@ try {
         await applySiegeClothing(gltf, url);
         applySiegeGlass(gltf, url);
         await applySiegeSurfaces(gltf, url);
-        await applyExperimentalHair(gltf, url);
+        const multisampled = renderer.getContext().getContextAttributes()?.antialias === true;
+        await applyExperimentalHair(gltf, url, multisampled);
 
         // manual appearance correction for Fuze's default body only
         const source = gltf.parser.json;

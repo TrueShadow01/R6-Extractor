@@ -513,6 +513,13 @@ def _apply_material_approximations(material: dict, slot: MaterialTextures, extra
             extras["siegeMaterialApproximation"] = "Source A/B colors and head color. Approximate legacy tint and texture modulation."
 
     if (slot.material_uid, slot.shader_uid, slot.diffuse) in {
+        # Ash — Tomb Raider hair
+        (0x33B8092C0A, 0x3051C028, "0000000359E757AA.png"),
+        (0x33B8092C0B, 0x3051C028, "0000000359E757AA.png"),
+        # Ash — Black Viper hair
+        (0x6A51CBA086, 0x55B93242F6, "0000000359E757AA.png"),
+        (0xA9AC836E, 0x55B93242F6, "0000000359E757AA.png"),
+
         (0x43F942F4DD, 0x3051C028, "00000043F942F4BE.png"),
         (0x684ADFEF6B, 0x55B93242F6, "000000684ADFEF83.png"),
     }:

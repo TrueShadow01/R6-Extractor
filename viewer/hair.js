@@ -1,7 +1,7 @@
 import * as THREE from "three";
 
 // Experimental order: shift, gloss1, strength1, gloss2, strength2, tint2, diffuse strength, unused
-export async function applyExperimentalHair(gltf, modelUrl) {
+export async function applyExperimentalHair(gltf, modelUrl, multisampled = false) {
     const replacements = new Map();
     const loader = new THREE.TextureLoader();
     const base = new URL(modelUrl, window.location.href);
@@ -43,7 +43,8 @@ export async function applyExperimentalHair(gltf, modelUrl) {
                 if (hair.userData.siegeHairCoverageApproximationV1 === true) {
                     hair.transparent = false;
                     hair.alphaTest = 0;
-                    hair.alphaHash = true;
+                    hair.alphaToCoverage = multisampled;
+                    hair.alphaHash = !multisampled;
                     hair.depthWrite = true;
                 }
 
