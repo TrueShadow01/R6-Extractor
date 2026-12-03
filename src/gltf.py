@@ -512,6 +512,41 @@ def _apply_material_approximations(material: dict, slot: MaterialTextures, extra
             material["name"] += "_Approx_Source_Color"
             extras["siegeMaterialApproximation"] = "Source A/B colors and head color. Approximate legacy tint and texture modulation."
 
+def _has_graded_hair_alpha(material, slot, directory):
+    if material["alphaMode"] != "MASK" or not slot.diffuse or not slot.specular:
+        return False
+
+    extras = material["extras"]
+    if "ExperimentalHairSourceV1" not in extras.get("siegeShaderUniforms", {}):
+        return False
+
+    path = directory / slot.diffuse
+    if not path.is_file():
+        return False
+
+    with Image.open(path) as image:
+        if "A" not in image.getbands():
+            return False
+        histogram = image.getchannel("A").histogram()
+
+    # Look for a transparent background and a range of partial strand opacities
+    partial = histogram[26:250]
+    return histogram[0] > 0 and sum(count > 0 for count in partial) >= 8 and 100 * sum(partial) >= sum(histogram)
+
+def _apply_hair_coverage(material, slot, directory):
+    if slot.shader_uid not in (0x3051C028, 0x55B93242F6):
+        return
+
+    extras = material["extras"]
+
+    # Azami - Shade of Vengeance. Preserve dense fringe and side locks
+    if material["alphaMode"] == "MASK" and (slot.material_uid, slot.shader_uid, slot.diffuse) == (0x5BDE9E12D2, 0x55B93242F6, "0000005C61DC9122.png"):
+        material["alphaCutoff"] = 0.28
+        extras["siegeMaterialApproximation"] = (
+            "Reference matched hair cutoff for Azami's Shade of Vengeance."
+        )
+        return
+
     if (slot.material_uid, slot.shader_uid, slot.diffuse) in {
         # Ash — Tomb Raider hair
         (0x33B8092C0A, 0x3051C028, "0000000359E757AA.png"),
@@ -525,7 +560,7 @@ def _apply_material_approximations(material: dict, slot: MaterialTextures, extra
 
         (0x43F942F4DD, 0x3051C028, "00000043F942F4BE.png"),
         (0x684ADFEF6B, 0x55B93242F6, "000000684ADFEF83.png"),
-    }:
+    } or _has_graded_hair_alpha(material, slot, directory):
         material["alphaMode"] = "BLEND"
         material.pop("alphaCutoff", None)
         material["doubleSided"] = True
@@ -995,6 +1030,7 @@ def write_gltf(model_uid: int, parts: Iterable[MeshPartLike], output_directory: 
             pbr["baseColorFactor"][3] = 1.0
 
         _write_shader_metadata(material, slot_textures)
+        _apply_hair_coverage(material, slot_textures, output_directory)
         _apply_static_display(material, model_uid, slot_textures)
         _apply_gadget_surface(material, model_uid, slot_textures)
         _apply_gadget_optics(material, model_uid, slot_textures)
