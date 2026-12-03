@@ -1254,6 +1254,21 @@ def apply_experimental_hair(material, principled, extras, gltf_path):
     direction.operation = "NORMALIZE"
     links.new(bitangent.outputs[0] if noor_hair else shifted.outputs[0], direction.inputs[0])
 
+    highlight_normal = normal
+    shift_value = values[0]
+    if not noor_hair and 0.0 < abs(shift_value) <= 1.0:
+        tilted = node("ShaderNodeVectorMath")
+        tilted.operation = "MULTIPLY_ADD"
+        connect(bitangent.outputs["Vector"], tilted.inputs[0])
+        tilted.inputs[1].default_value = (-shift_value,) * 3
+        connect(normal, tilted.inputs[2])
+
+        unit_normal = node("ShaderNodeVectorMath")
+        unit_normal.operation = "NORMALIZE"
+        unit_normal.label = "Hair Highlight Normal"
+        connect(tilted.outputs["Vector"], unit_normal.inputs[0])
+        highlight_normal = unit_normal.outputs["Vector"]
+
     mask = 1.0
     occlusion = 1.0
     packed_path = gltf_path.parent / extras.get("siegePackedMaterialTexture", "")
@@ -1297,7 +1312,7 @@ def apply_experimental_hair(material, principled, extras, gltf_path):
         highlight.inputs["Anisotropy"].default_value = 0.8
         weighted = multiply_color(color, (0.125 * strength,) * 3 + (1.0,))
         connect(multiply_color(weighted, mask), highlight.inputs["Color"])
-        connect(normal, highlight.inputs["Normal"])
+        connect(highlight_normal, highlight.inputs["Normal"])
         connect(direction.outputs[0], highlight.inputs["Tangent"])
 
         addition = node("ShaderNodeAddShader")

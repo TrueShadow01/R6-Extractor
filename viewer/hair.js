@@ -127,6 +127,12 @@ export async function applyExperimentalHair(gltf, modelUrl, multisampled = false
                     material.hairMaskValue = hairHasMask > 0.5 ? texture2D(hairMask, vHairUv).r : 1.0;
                     vec3 hairDirection = ${noorHair ? "tbn[1]" : "tbn[1] + normal * hairA.x"};
                     material.hairStrand = hairDirection / max(length(hairDirection), 0.00001);
+                    #ifdef USE_ANISOTROPY
+                        float shiftMagnitude = abs(hairA.x);
+                        if (shiftMagnitude > 0.0 && shiftMagnitude <= 1.0 && dot(material.hairStrand, material.hairStrand) > 0.99) {
+                            material.anisotropyB = material.hairStrand;
+                        }
+                    #endif
                     material.diffuseColor = diffuseColor.rgb * hairB.z;
 
                     // The studio reflection is still an approximation - Nyx
