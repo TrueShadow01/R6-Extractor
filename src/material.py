@@ -817,6 +817,31 @@ def _material_shader_uniforms(entry, blob, shader_uid, bindings, parsed_uniforms
 
 # each pair is (shader UID, material UID)
 _REQUIRED_HEADER_COLORS = {
+    (0x3051C028, 0x1910C27984): "Alibi hair",
+    (0x3051C028, 0x3D7385261F): "Aruni hair",
+    (0x3051C028, 0x75D0D1EDD): "Blackbeard hair",
+    (0x3051C028, 0x75D0CA236): "Blackbeard hair",
+    (0x3051C028, 0x1134CD81A): "Buck hair",
+    (0x3051C028, 0x62FFE76698): "Denari hair",
+    (0x3051C028, 0x109D4D3A8): "Echo hair",
+    (0x3051C028, 0xB768EEA95): "Finka hair",
+    (0x3051C028, 0x1134DF5A0): "Frost hair",
+    (0x3051C028, 0x2FAD45CCF7): "Goyo hair",
+    (0x3051C028, 0x5978C88AAC): "Grim hair",
+    (0x3051C028, 0x2B224096A): "IQ hair",
+    (0x3051C028, 0x35D5C433CC): "Kali hair",
+    (0x3051C028, 0x3D7FF40903): "Melusi hair",
+    (0x3051C028, 0x3868F5305C): "Oryx hair",
+    (0x55B93242F6, 0x61CE5A61EE): "Rauora hair",
+    (0x3051C028, 0x3D7FF5527E): "Zero hair",
+    (0x3051C028, 0x20796A3A3D): "Zofia hair",
+    (0x3051C028, 0x41C0A58432): "Kali - Masterframe Prototype I hair",
+    (0x3051C028, 0x5D269AA1D4): "Alibi - Sophisticated Veneer hair",
+    (0x3051C028, 0x2FAD46BCA8): "Capitao - Responsa hair",
+    (0x3051C028, 0x8D608AB07): "Twitch - Maquis hair",
+    (0x3051C028, 0x16A9B3CF20): "Valkyrie - War Photographer '72 hair",
+    (0x3051C028, 0x16CA77BEC3): "Zofia - Duch Bojowy hair",
+    (0x3051C028, 0x4C9048687C): "Zofia - S.T.A.R.S. Unit hair",
     (0x3051C028, 0x75D0E1C70): "Hibana default hair",
     (0x3051C028, 0x33B8092C0B): "Ash Tomb Raider hair",
     (0x4787DF5D80, 0x112673ED): "Castle frame paint",
@@ -1222,6 +1247,29 @@ def _resolve_mesh_material_slots(payload: bytes, geometry_uids: Iterable[int], m
             if count != expected_count or slots != (0x00000005F82132EC,) * expected_count or payload.count(override) != 1 or source is None or not source.diffuse_uids:
                 raise ValueError("Ash launcher material mapping changed")
             part_materials.append((source,) * expected_count)
+            continue
+
+        # Pulse's Lucky Seventh head stores its material overrides after the meshes
+        if geometry_uid in (0xC28CE909E, 0x53984FFAC) and parse_file_metadata(payload).uid == 0xC28CE9003:
+            overrides = {
+                0xA4722ED5D: (0xFBF80013, 0xC39B223FD), # Hair
+                0xA4722ED72: (0xFBF80010, 0xA77181A77), # Headgear
+                0xB07885621: (0xFBF80012, 0xC39B2886B), # Face
+            }
+            base_slots = (0xA4722ED5D, 0xA4722ED72, 0xA4722ED72) if geometry_uid == 0xC28CE909E else (0xB07885621,)
+            table = struct.pack(f"<QI{len(base_slots)}Q", geometry_uid, len(base_slots), *base_slots)
+            if payload.count(table, mesh_entry.data_offset, mesh_entry.end) != 1:
+                raise ValueError("Lucky Seventh mesh material table changed")
+
+            slots = []
+            for base_uid in base_slots:
+                marker, target_uid = overrides[base_uid]
+                record = struct.pack("<IIIQQ", marker, 0, 0xDA61FCA4, base_uid, target_uid)
+                material = resolved_materials.get(target_uid)
+                if payload.count(record) != 1 or material is None or not material.diffuse_uids:
+                    raise ValueError("Lucky Seventh material override changed")
+                slots.append(material)
+            part_materials.append(tuple(slots))
             continue
 
         mesh_blob = payload[mesh_entry.offset:mesh_entry.end]
