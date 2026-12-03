@@ -519,6 +519,9 @@ def _apply_material_approximations(material: dict, slot: MaterialTextures, extra
         # Ash — Black Viper hair
         (0x6A51CBA086, 0x55B93242F6, "0000000359E757AA.png"),
         (0xA9AC836E, 0x55B93242F6, "0000000359E757AA.png"),
+        # Iana — Unit Designation Elite hair
+        (0x5A12C00B57, 0x3051C028, "00000056611FEFEB.png"),
+        (0x59FF6EF646, 0x3051C028, "00000056611FF15D.png"),
 
         (0x43F942F4DD, 0x3051C028, "00000043F942F4BE.png"),
         (0x684ADFEF6B, 0x55B93242F6, "000000684ADFEF83.png"),
