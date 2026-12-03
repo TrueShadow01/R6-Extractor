@@ -817,6 +817,7 @@ def _material_shader_uniforms(entry, blob, shader_uid, bindings, parsed_uniforms
 
 # each pair is (shader UID, material UID)
 _REQUIRED_HEADER_COLORS = {
+    (0x3051C028, 0x33B8092C0B): "Ash Tomb Raider hair",
     (0x4787DF5D80, 0x112673ED): "Castle frame paint",
     (0x4787DF5D80, 0xD01AF883): "Castle panel paint",
     (0x3BD13B9E, 0x6EA53F13A): "Black eye material",

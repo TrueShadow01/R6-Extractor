@@ -530,6 +530,11 @@ def _apply_material_approximations(material: dict, slot: MaterialTextures, extra
         extras["siegeHairCoverageApproximationV1"] = True
         extras["siegeMaterialApproximation"] = "Original texture alpha. Approximate hair coverage."
 
+        if slot.material_uid == 0x33B8092C0B and slot.solid_color is not None:
+            extras["siegeMaterialApproximation"] += (
+                " Source Header color used as an approximate hair tint."
+            )
+
 def _write_shader_metadata(material: dict, slot: MaterialTextures) -> None:
     extras = {}
     if slot.material_uid is not None:
