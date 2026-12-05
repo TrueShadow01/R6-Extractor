@@ -612,6 +612,13 @@ def read_clothing_preview_patterns(material_blob):
             values=uv
         ))
 
+        normal_spec = fields[7][0]
+        repeat = fields[8][0]
+        if normal_spec and math.isfinite(repeat) and repeat > 0:
+            patterns.append((f"Mask{layer}_Normal", normal_spec))
+            uniforms.append(ShaderUniform(
+                SOLID_COSMETIC_SHADER, 0, f"Mask{layer}_NormalRepeat", 1, values=(repeat,)
+            ))
         spec_uid = fields[1][0]
         if spec_uid == 0x0000000119CC47A7:
             # Source spec -> map 119CC47A9 -> compiled 359E631C7
@@ -802,18 +809,6 @@ def _material_shader_uniforms(entry, blob, shader_uid, bindings, parsed_uniforms
         )
     elif shader_uid == SOLID_COSMETIC_SHADER:
         uniforms += read_clothing_preview_colors(blob) + clothing_uniforms
-        repeat = {
-            0xA7718189A: 15.0, # Pulse - Lucky Seventh
-            0x5BDE9E12EF: 11.0, # Azami - Shade of Vengeance
-        }.get(material_uid)
-        if repeat is not None:
-            uv = (repeat, repeat)
-            records = b"".join(
-                struct.pack("<IIIQff", UNIFORM_MARKER | layer, 0, 0xBB4CCE2B, 0xAD730A1AE, *uv)
-                for layer in (0, 1)
-            )
-            if blob.count(records) == 1:
-                uniforms += (ShaderUniform(material_uid, 0, "ClothDetailUV", 1, values=uv),)
     elif shader_uid == 0x557005948D:
         uniforms = apply_eye_property_overrides(blob, uniforms)
     elif shader_uid in (0x3051C028, 0x55B93242F6):

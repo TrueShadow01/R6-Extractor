@@ -1,5 +1,62 @@
 import * as THREE from "three";
 
+async function clothNormalLayers(material, layerNames, loader, baseUrl) {
+    const extras = material.userData;
+    const uniforms = {};
+    let declarations = "";
+    let blend = "";
+    let key = "";
+
+    for (const [i, layer] of layerNames.entries()) {
+        const file = extras.siegeShaderTextures?.[layer + "_Normal"];
+        const repeat = extras.siegeShaderUniforms?.[layer + "_NormalRepeat"]?.[0];
+        let sample = "vec2(0.5)";
+
+        if (file && Number.isFinite(repeat) && repeat > 0) {
+            const texture = await loader.loadAsync(new URL(file, baseUrl).href);
+            texture.flipY = false;
+            texture.colorSpace = THREE.NoColorSpace;
+            texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+            texture.needsUpdate = true;
+
+            const name = "siegeWeave" + i;
+            uniforms[name] = {value: texture};
+            uniforms[name + "Repeat"] = {value: repeat};
+            declarations += `uniform sampler2D ${name}; uniform float ${name}Repeat;\n`;
+            sample = `texture2D(${name}, vMapUv * ${name}Repeat).rg`;
+            key += i;
+        }
+
+        blend += `weave = mix(weave, ${sample}, siegeWeights[${i}]);\n`;
+    }
+
+    return {
+        key,
+        apply(shader) {
+            if (!key || !material.normalMap) {
+                return;
+            }
+
+            Object.assign(shader.uniforms, uniforms);
+            shader.fragmentShader = declarations + shader.fragmentShader;
+
+            const chunk = THREE.ShaderChunk.normal_fragment_maps.replace(
+                "mapN.xy *= normalScale;",
+                `vec2 weave = vec2(0.5);
+                ${blend}
+                vec2 xy = weave * 2.0 - 1.0;
+                vec3 detail = vec3(-xy, sqrt(max(0.0, 1.0 - dot(xy, xy))));
+                vec3 base = vec3(mapN.xy, 1.0 + sqrt(max(0.0, 1.0 - dot(mapN.xy, mapN.xy))));
+                mapN = normalize(base * dot(base, detail) - detail * base.z);
+                mapN.xy *= normalScale;
+                `
+            );
+
+            shader.fragmentShader = shader.fragmentShader.replace("#include <normal_fragment_maps>", chunk);
+        }
+    };
+}
+
 export async function applySiegeClothing(gltf, modelUrl) {
     const materials = new Set();
 
@@ -78,6 +135,7 @@ export async function applySiegeClothing(gltf, modelUrl) {
             patternExpression = expressions.join(" + ");
         }
 
+        const normals = await clothNormalLayers(material, layerNames, loader, baseUrl);
         let mask = null;
 
         if (!alphaLayers) {
@@ -113,6 +171,7 @@ export async function applySiegeClothing(gltf, modelUrl) {
             });
 
             Object.assign(shader.uniforms, patternUniforms);
+            normals.apply(shader);
 
             shader.fragmentShader = `
                 ${patternDeclarations}
@@ -168,7 +227,7 @@ export async function applySiegeClothing(gltf, modelUrl) {
             );
         };
 
-        material.customProgramCacheKey = () => `siege-clothing-v4-${alphaLayers ? "alpha" : "rgb"}-${patternKey}`;
+        material.customProgramCacheKey = () => `siege-clothing-v5-${alphaLayers ? "alpha" : "rgb"}-${patternKey}-${normals.key}`;
         material.needsUpdate = true;
     }
 }

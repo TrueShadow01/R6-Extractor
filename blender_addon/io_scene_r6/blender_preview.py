@@ -147,6 +147,87 @@ def apply_clothing_preview(material, spec, document, gltf_path):
 
     diffuse = image_node(diffuse_name, "Non-Color")
     weights = mask_weights(diffuse)
+
+    def apply_layer_normals():
+        textures = extras.get("siegeShaderTextures", {})
+        layers = [
+            (textures.get(layer + "_Normal"), uniforms.get(layer + "_NormalRepeat", []))
+            for layer in layer_names
+        ]
+        normal_input = principled.inputs["Normal"]
+        if not normal_input.is_linked or not any(file and repeat for file, repeat in layers):
+            return
+
+        normal = normal_input.links[0].from_node
+        if normal.type != "NORMAL_MAP" or not normal.inputs["Color"].is_linked:
+            return
+
+        def connect(value, socket):
+            if isinstance(value, bpy.types.NodeSocket):
+                links.new(value, socket)
+            else:
+                socket.default_value = value
+
+        def vector(op, a, b=None):
+            node = nodes.new("ShaderNodeVectorMath")
+            node.operation = op
+            connect(a, node.inputs[0])
+            if b is not None:
+                connect(b, node.inputs["Scale"] if op == "SCALE" else node.inputs[1])
+            return node.outputs["Value" if op == "DOT_PRODUCT" else "Vector"]
+
+        def unpack(color, detail=False):
+            channels = nodes.new("ShaderNodeSeparateXYZ")
+            connect(color, channels.inputs[0])
+            xy = [
+                math_node("SUBTRACT", math_node("MULTIPLY", ch, 2.0), 1.0)
+                for ch in (channels.outputs["X"], channels.outputs["Y"])
+            ]
+            x, y = xy
+            length2 = math_node("ADD", math_node("MULTIPLY", x, x), math_node("MULTIPLY", y, y))
+            z = math_node("SQRT", math_node("MAXIMUM", 0.0, math_node("SUBTRACT", 1.0, length2)), 0.0)
+
+            out = nodes.new("ShaderNodeCombineXYZ")
+            for i, value in enumerate((x, y, z)):
+                connect(value, out.inputs[i])
+
+            if detail:
+                return vector("MULTIPLY", out.outputs[0], (-1.0, -1.0, 1.0))
+            return vector("ADD", out.outputs[0], (0.0, 0.0, 1.0))
+
+        uv = nodes.new("ShaderNodeTexCoord").outputs["UV"]
+        weave = (0.5, 0.5, 1.0, 1.0)
+
+        for i, (file, repeat) in enumerate(layers):
+            sample = (0.5, 0.5, 1.0, 1.0)
+            if file and len(repeat) == 1 and math.isfinite(repeat[0]) and repeat[0] > 0:
+                scale = repeat[0]
+                # account for blender's flipped V axis when repeat is fractional
+                coords = vector("ADD", vector("SCALE", uv, scale), (0.0, 1.0 - scale, 0.0))
+                tex = image_node(file, "Non-Color")
+                tex.label = layer_names[i] + " weave"
+                connect(coords, tex.inputs["Vector"])
+                sample = tex.outputs["Color"]
+
+            mix = nodes.new("ShaderNodeMixRGB")
+            connect(weights[i], mix.inputs[0])
+            connect(weave, mix.inputs[1])
+            connect(sample, mix.inputs[2])
+            weave = mix.outputs[0]
+
+        base = unpack(normal.inputs["Color"].links[0].from_socket)
+        detail = unpack(weave, detail=True)
+
+        separate = nodes.new("ShaderNodeSeparateXYZ")
+        connect(base, separate.inputs[0])
+        left = vector("SCALE", base, vector("DOT_PRODUCT", base, detail))
+        right = vector("SCALE", detail, separate.outputs["Z"])
+        combined = vector("NORMALIZE", vector("SUBTRACT", left, right))
+        encoded = vector("ADD", vector("SCALE", combined, 0.5), (0.5, 0.5, 0.5))
+        connect(encoded, normal.inputs["Color"])
+
+    apply_layer_normals()
+
     squared = [math_node("MULTIPLY", weight, weight) for weight in weights]
     magnitude = math_node("SQRT", add3(squared), 0.0)
     strength = math_node("MINIMUM", magnitude, 1.0)
