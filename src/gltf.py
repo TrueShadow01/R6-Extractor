@@ -519,9 +519,9 @@ _HAIR_ALPHA_GAINS = {
     (0x19B2176521, 0x8D608AB07, 0x3051C028, "00000008D608AB20.png"): 1.6,
 }
 
-def _bake_pulse_cloth_normal(slot, directory):
-    repeat = dict(slot.shader_uniforms).get("PulseClothDetailUV")
-    if slot.material_uid != 0xA7718189A or slot.shader_uid != 0x1397A32F38 or repeat != (15.0, 15.0) or not slot.normal or len(slot.detail_normals) != 1:
+def _bake_cloth_detail_normal(slot, directory):
+    repeat = dict(slot.shader_uniforms).get("ClothDetailUV")
+    if repeat is None or slot.shader_uid != 0x1397A32F38 or not slot.normal or slot.detail_normals != ("0000000AD730A1B7.png",):
         return slot
 
     with Image.open(directory / slot.normal) as image:
@@ -560,7 +560,7 @@ def _bake_pulse_cloth_normal(slot, directory):
                 for n in (x, y, z)
             ]
             result.paste(Image.merge("RGB", channels), (left, top))
-    name = f"{slot.material_uid:016X}_detail_normal.jpg"
+    name = f"{slot.material_uid:016X}_detail_normal.png"
     result.save(directory / name, compress_level=3)
     return replace(slot, normal=name)
 
@@ -1087,7 +1087,7 @@ def write_gltf(model_uid: int, parts: Iterable[MeshPartLike], output_directory: 
             and material_textures[material_id - 1].shader_uid in HIDDEN_BY_DEFAULT_SHADER_UIDS
         )
         base_slot, hair_gain = _hair_base_color_slot(model_uid, slot_textures, output_directory)
-        base_slot = _bake_pulse_cloth_normal(base_slot, output_directory)
+        base_slot = _bake_cloth_detail_normal(base_slot, output_directory)
         material = _build_base_material(model_uid, material_id, base_slot, add_texture, uses_alpha, paired_transition=paired_transition)
         pbr = material["pbrMetallicRoughness"]
 
@@ -1107,8 +1107,9 @@ def write_gltf(model_uid: int, parts: Iterable[MeshPartLike], output_directory: 
             )
 
         if base_slot.normal != slot_textures.normal:
+            u, v = dict(slot_textures.shader_uniforms)["ClothDetailUV"]
             material["extras"]["siegeMaterialApproximation"] = (
-                "Source detail normal at 15 x 15 repeats. Approximate unit strength XY blend."
+                f"Source detail normal at {u:g}x{v:g} repeats. Approximate unit strength XY blend."
             )
 
         _apply_static_display(material, model_uid, slot_textures)
