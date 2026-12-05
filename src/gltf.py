@@ -1,7 +1,7 @@
 """Minimal dependency free glTF 2.0 writer for Siege models"""
 from __future__ import annotations
 
-from PIL import Image
+from PIL import Image, ImageMath
 from src.glass import apply_optical_preview, split_atlas_lenses
 
 import json
@@ -518,6 +518,51 @@ _HAIR_ALPHA_GAINS = {
     # Twitch — Maquis
     (0x19B2176521, 0x8D608AB07, 0x3051C028, "00000008D608AB20.png"): 1.6,
 }
+
+def _bake_pulse_cloth_normal(slot, directory):
+    repeat = dict(slot.shader_uniforms).get("PulseClothDetailUV")
+    if slot.material_uid != 0xA7718189A or slot.shader_uid != 0x1397A32F38 or repeat != (15.0, 15.0) or not slot.normal or len(slot.detail_normals) != 1:
+        return slot
+
+    with Image.open(directory / slot.normal) as image:
+        base = image.convert("RGB")
+    with Image.open(directory / slot.detail_normals[0]) as image:
+        detail = image.convert("RGB")
+
+    u, v = map(int, repeat)
+    tile = (
+        max(detail.width, math.ceil(base.width / u)),
+        max(detail.height, math.ceil(base.height / v))
+    )
+    size = (tile[0] * u, tile[1] * v)
+    base = base.resize(size, Image.Resampling.BILINEAR)
+    detail = detail.resize(tile, Image.Resampling.BILINEAR)
+    dx, dy = [detail.getchannel(c).convert("F") for c in "RG"]
+    result = Image.new("RGB", size)
+
+    # add detail XY to base normal, retain base Z, normalize
+    for top in range(0, size[1], tile[1]):
+        for left in range(0, size[0], tile[0]):
+            patch = base.crop((left, top, left + tile[0], top + tile[1]))
+            bx, by, bz = [channel.convert("F") for channel in patch.split()]
+            x = ImageMath.lambda_eval(lambda c: c["a"] + c["b"] - 255, a=bx, b=dx)
+            y = ImageMath.lambda_eval(lambda c: c["a"] + c["b"] - 255, a=by, b=dy)
+            z = bz.point(lambda value: value - 127.5)
+            length = ImageMath.lambda_eval(
+                lambda c: (c["x"]**2 + c["y"]**2 + c["z"]**2)**0.5,
+                x=x, y=y, z=z
+            )
+            channels = [
+                ImageMath.lambda_eval(
+                    lambda c: c["convert"](c["n"] / c["length"] * 127.5 + 128, "L"),
+                    n=n, length=length
+                )
+                for n in (x, y, z)
+            ]
+            result.paste(Image.merge("RGB", channels), (left, top))
+    name = f"{slot.material_uid:016X}_detail_normal.jpg"
+    result.save(directory / name, compress_level=3)
+    return replace(slot, normal=name)
 
 def _hair_base_color_slot(model_uid, slot, directory):
     key = (model_uid, slot.material_uid, slot.shader_uid, slot.diffuse)
@@ -1042,6 +1087,7 @@ def write_gltf(model_uid: int, parts: Iterable[MeshPartLike], output_directory: 
             and material_textures[material_id - 1].shader_uid in HIDDEN_BY_DEFAULT_SHADER_UIDS
         )
         base_slot, hair_gain = _hair_base_color_slot(model_uid, slot_textures, output_directory)
+        base_slot = _bake_pulse_cloth_normal(base_slot, output_directory)
         material = _build_base_material(model_uid, material_id, base_slot, add_texture, uses_alpha, paired_transition=paired_transition)
         pbr = material["pbrMetallicRoughness"]
 
@@ -1058,6 +1104,11 @@ def write_gltf(model_uid: int, parts: Iterable[MeshPartLike], output_directory: 
         if hair_gain is not None:
             material["extras"]["siegeMaterialApproximation"] = (
                 f"Reference-matched hair coverage. Source alpha scaled by {hair_gain:g}."
+            )
+
+        if base_slot.normal != slot_textures.normal:
+            material["extras"]["siegeMaterialApproximation"] = (
+                "Source detail normal at 15 x 15 repeats. Approximate unit strength XY blend."
             )
 
         _apply_static_display(material, model_uid, slot_textures)
