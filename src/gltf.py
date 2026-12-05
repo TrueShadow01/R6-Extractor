@@ -989,7 +989,7 @@ def write_gltf(model_uid: int, parts: Iterable[MeshPartLike], output_directory: 
         specular=specular
     )
 
-    def add_clothing_metallic_roughness(filename):
+    def add_packed_metallic_roughness(filename):
         source_path = output_directory / filename
         if not source_path.is_file():
             return None
@@ -1065,8 +1065,8 @@ def write_gltf(model_uid: int, parts: Iterable[MeshPartLike], output_directory: 
         _apply_gadget_optics(material, model_uid, slot_textures)
         _set_glass_base_texture(material, slot_textures, output_directory, texture_cache, add_texture)
 
-        if slot_textures.shader_uid == 0x1397A32F38 and slot_textures.specular and material["alphaMode"] == "OPAQUE":
-            index = add_clothing_metallic_roughness(slot_textures.specular)
+        if slot_textures.shader_uid in (0x1397A32F38, 0x3CAE6B71, 0x3BD13B9E) and slot_textures.specular and material["alphaMode"] == "OPAQUE" and "siegeGlassPreviewV1" not in material.get("extras", {}):
+            index = add_packed_metallic_roughness(slot_textures.specular)
             if index is not None:
                 pbr["metallicRoughnessTexture"] = {"index": index}
                 pbr["metallicFactor"] = 1.0

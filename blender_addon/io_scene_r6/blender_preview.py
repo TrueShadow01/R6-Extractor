@@ -580,7 +580,7 @@ def apply_packed_material_preview(material, principled, extras, gltf_path):
     roughness_links = principled.inputs["Roughness"].links
     metallic_links = principled.inputs["Metallic"].links
     use_gltf_map = (
-        shader_uid == "0000001397A32F38"
+        uses_reflectance
         and bool(roughness_links and metallic_links)
         and roughness_links[0].from_node.type == "SEPARATE_COLOR"
         and roughness_links[0].from_node == metallic_links[0].from_node
