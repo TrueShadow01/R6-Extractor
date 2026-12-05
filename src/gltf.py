@@ -794,6 +794,35 @@ def _apply_gadget_optics(material: dict, model_uid: int, slot: MaterialTextures)
         if "siegeGlassPreviewV1" in extras:
             extras["siegeOpticalApproximation"] = shield_note
 
+def _apply_iana_elite_thigh_tint(model_uid, slot, material, directory, add_texture):
+    if (model_uid, slot.material_uid, slot.shader_uid, slot.diffuse, slot.mask) != (0x59FF6EF5F0, 0x59FF6EF560, 0x1397A32F38,
+        "00000056611FF02B.png", "00000056611FF017.png",):
+        return
+
+    source = directory / slot.diffuse
+    with Image.open(source) as image:
+        base = image.convert("RGBA")
+    with Image.open(directory / slot.mask) as image:
+        thigh = image.getchannel("A")
+        # lower UV island belongs to the bodysuit. Midpoint is in the empty gap (not mentioning anyone but *someone* took a long time to tell me that, I know what you did)
+        thigh.paste(0, (0, thigh.height // 2, thigh.width, thigh.height))
+        thigh = thigh.resize(base.size, Image.Resampling.BILINEAR)
+
+    # match median thigh albedo to exposed skin on this outfit
+    gains = (137 / 162, 111 / 162, 104 / 159)
+    channels = [
+        base.getchannel(channel).point([round(value * gain) for value in range(256)])
+        for channel, gain in zip("RGB", gains)
+    ]
+    tinted = Image.merge("RGBA", (*channels, base.getchannel("A")))
+    output = source.with_name(f"{source.stem}_iana_thigh.png")
+    Image.composite(tinted, base, thigh).save(output, compress_level=3)
+
+    material["pbrMetallicRoughness"]["baseColorTexture"] = {"index": add_texture(output.name)}
+    material["extras"]["siegeMaterialApproximation"] = (
+        "Iana elite thigh tint approximated from this outfit's exposed skin albedo."
+    )
+
 def _set_glass_base_texture(material, slot, output_directory, texture_cache, add_texture):
     extras = material.get("extras", {})
     if "siegeGlassPreviewV1" not in extras or not slot.diffuse:
@@ -1053,6 +1082,7 @@ def write_gltf(model_uid: int, parts: Iterable[MeshPartLike], output_directory: 
             pbr["baseColorFactor"][3] = 1.0
 
         _write_shader_metadata(material, slot_textures)
+        _apply_iana_elite_thigh_tint(model_uid, slot_textures, material, output_directory, add_texture)
         _apply_hair_coverage(material, slot_textures, output_directory)
 
         if hair_gain is not None:
