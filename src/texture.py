@@ -4,6 +4,7 @@ import struct
 import io
 import math
 from PIL import Image, ImageMath
+from PIL.PngImagePlugin import PngInfo
 
 POW2 = {1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096}
 TEXMAPDATA_MAGIC = bytes.fromhex("3d4b0cc3")
@@ -196,9 +197,12 @@ def save_png(path, payload):
     # zero unused alpha channel. Blender premultiplies those
     # pixels to black. Only fully-zero diffuse alpha channels
     # should become opaque.
+    png_info = None
     if texture_type == 0 and image.getextrema()[3] == (0, 0):
+        png_info = PngInfo()
+        png_info.add_text("siegeSourceAlpha", "zero")
         image.putalpha(255)
 
-    image.save(path, compress_level=3)
+    image.save(path, compress_level=3, pnginfo=png_info)
 
     return width, height, format_code, texture_type

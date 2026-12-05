@@ -206,6 +206,11 @@ def bake_tinted_material(slot, output_directory):
         print(f"WARNING: Tint bake skipped for {slot.material_uid:016X}: Missing source parameters", flush=True)
         return slot
 
+    # 0 source alpha selects the untinted base color for this shader
+    with Image.open(Path(output_directory) / slot.diffuse) as source:
+        if source.info.get("siegeSourceAlpha") == "zero":
+            return replace(slot, solid_color=(1.0, 1.0, 1.0, 1.0))
+
     patterned = bake_pattern_material(slot, output_directory, uniforms)
     if patterned is not None:
         return patterned
@@ -238,7 +243,7 @@ def bake_tinted_material(slot, output_directory):
     mask_description = (
         "verified shared gray texture"
         if custom_mask is not None
-        else "provisional black texture"
+        else "no custom texture UID. Default mask approximated as black"
     )
 
     print(f"Experimental tint bake: {slot.material_uid:016X} (custom mask: {mask_description})", flush=True)
