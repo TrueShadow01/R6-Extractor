@@ -128,6 +128,7 @@ class MaterialTextures:
     shader_uid: int | None = None
     shader_uniforms: tuple[tuple[str, tuple[float, ...]], ...] = ()
     material_uid: int | None = None
+    fallback_reason: str | None = None
 
 @dataclass
 class BinaryBuffer: 
@@ -606,6 +607,8 @@ def _write_shader_metadata(material: dict, slot: MaterialTextures) -> None:
         extras["siegeMaterialUid"] = f"{slot.material_uid:016X}"
     if slot.shader_uid is not None:
         extras["siegeShaderUid"] = f"{slot.shader_uid:016X}"
+    if slot.fallback_reason:
+        extras["siegeMaterialFallback"] = slot.fallback_reason
     if slot.shader_uniforms:
         extras["siegeShaderUniforms"] = {
             name: list(values) for name, values in slot.shader_uniforms
@@ -1065,7 +1068,7 @@ def write_gltf(model_uid: int, parts: Iterable[MeshPartLike], output_directory: 
         if material_textures is not None and material_id < len(material_textures):
             slot_textures = material_textures[material_id]
         else:
-            slot_textures = fallback_textures
+            slot_textures = replace(fallback_textures, fallback_reason=f"No material binding for slot {material_id}. Using model defaults.")
 
         if model_uid == 0x000000156B734198 and slot_textures.material_uid == 0x00000001134CB4E0 and slot_textures.shader_uid == 0x000000003BD13B9E:
             slot_textures = _with_lens_profile(slot_textures, 0.60)

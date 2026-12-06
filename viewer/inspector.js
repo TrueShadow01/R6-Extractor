@@ -198,8 +198,11 @@ export function installMaterialInspector(renderer, camera, model) {
             "Depth Write: " + material.depthWrite
         ];
 
-        if (extras.siegeOpticalApproximation) {
-            diagnostics.push(extras.siegeOpticalApproximation);
+        if (extras.siegeMaterialFallback) {
+            diagnostics.push("Fallback: " + extras.siegeMaterialFallback);
+        }
+        for (const note of new Set([extras.siegeMaterialApproximation, extras.siegeOpticalApproximation])) {
+            if (note) diagnostics.push(note);
         }
 
         if (extras.siegeShaderUid === "0000000F2BB85C7E") {

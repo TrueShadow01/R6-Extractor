@@ -14,7 +14,7 @@ from app_runtime import application_directory
 from desktop.preview_cache import CACHE_VERSION, prepare_preview
 from src.operator_registry import read_operator_registry
 
-AUDIT_VERSION = 1
+AUDIT_VERSION = 2
 
 def save_json(path, value):
     temporary = path.with_suffix(path.suffix + ".tmp")
@@ -82,6 +82,8 @@ def check_model(path):
             except Exception as error:
                 issues.append(f"Unreadable image {candidate.name}: {error}")
 
+    used_materials = set()
+
     for mesh_index, mesh in enumerate(document.get("meshes", [])):
         for primitive_index, primitive in enumerate(mesh.get("primitives", [])):
             index = primitive.get("material")
@@ -91,12 +93,26 @@ def check_model(path):
                 issues.append(label + ": no explicit material assignment")
             elif not isinstance(index, int) or not 0 <= index < len(materials):
                 issues.append(label + ": invalid material index")
+            else:
+                used_materials.add(index)
+
+    fallbacks = []
+    for i in sorted(used_materials):
+        material = materials[i]
+        extras = material.get("extras", {})
+        if extras.get("siegeMaterialFallback"):
+            fallbacks.append({
+                "shader": extras.get("siegeShaderUid", "unknown"),
+                "material": extras.get("siegeMaterialUid", material.get("name", str(i))),
+                "reason": extras["siegeMaterialFallback"],
+            })
 
     fingerprint = hashlib.sha256(path.read_bytes() + json.dumps(signatures, separators=(",", ":")).encode()).hexdigest()
 
     return {
         "model": str(path),
         "fingerprint": fingerprint,
+        "material_fallbacks": fallbacks,
         "material_count": len(materials),
         "resource_count": len(resources),
         "resource_checks": "warnings" if issues else "passed",

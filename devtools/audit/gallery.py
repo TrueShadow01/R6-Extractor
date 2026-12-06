@@ -247,6 +247,20 @@ class GalleryCapture(PreviewWidget):
                 + "".join("<li>" + escape(issue) + "</li>" for issue in issues)
                 + "</ul></article>"
             )
+
+        by_shader = {}
+        for record in self.records:
+            for model in record.get("models", []):
+                for item in model.get("material_fallbacks", []):
+                    label = f"{record['name']} - {item['material']} - {item['reason']}"
+                    by_shader.setdefault(item["shader"], set()).add(label)
+
+        groups = []
+        for shader, labels in sorted(by_shader.items()):
+            rows = "".join(f"<li>{escape(label)}</li>" for label in sorted(labels))
+            groups.append(f"<details><summary>Shader {escape(shader)} ({len(labels)})</summary><ul>{rows}</ul></details>")
+        summary = "<h2>Material fallbacks</h2>" + "".join(groups) if groups else ""
+        
         document = """
         <!doctype html>
         <meta charset="utf-8">
@@ -283,8 +297,7 @@ class GalleryCapture(PreviewWidget):
         Resource checks do not establish visual correctness.
         Head framing is approximate.
         No visual approvals or manual notes are recorded here.</p>
-        <main>
-        """ + "".join(cards) + "</main>"
+        """ + summary + "<main>" + "".join(cards) + "</main>"
 
         path = self.folder / "gallery.html"
         temporary = path.with_suffix(".html.tmp")

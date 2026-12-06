@@ -46,7 +46,7 @@ def save_portable_blend(destination, args):
     lines = [
         "R6 Portable Blender Export",
         f"Blender: {bpy.app.version_string}",
-        f"Rig requested: {'Source model' if args.gadget else 'Experimental IK' if args.experimental_id else 'FK'}",
+        f"Rig requested: {'Source model' if args.gadget else 'Experimental IK' if args.experimental_ik else 'FK'}",
         f"Imported model files: {len(args.models)}",
         f"Packed images: {len(images)}",
         "Visual appearance and deformation still require manual review.",
@@ -67,6 +67,12 @@ def save_portable_blend(destination, args):
             note = material.get(key)
             if isinstance(note, str) and note and note not in notes:
                 notes.append(note)
+
+        fallback = material.get("siegeMaterialFallback")
+        if fallback:
+            shader = material.get("siegeShaderUid", "unknown")
+            uid = material.get("siegeMaterialUid", "unknown")
+            lines.append(f"{material.name} [shader {shader}, material {uid}] fallback: {fallback}")
 
         for note in notes:
             lines.append(f"{material.name}: {note}")

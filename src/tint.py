@@ -192,8 +192,10 @@ def bake_tinted_material(slot, output_directory):
             ) + ((marker, (1.0,)),),
         )
 
-    if slot.shader_uid != SHADER or not slot.diffuse:
+    if slot.shader_uid != SHADER:
         return slot
+    if not slot.diffuse:
+        return replace(slot, fallback_reason="Tint bake skipped. No base albedo was resolved.")
 
     uniforms = dict(slot.shader_uniforms)
     if "ExperimentalTintRegionSRGBV3" in uniforms:
@@ -203,8 +205,12 @@ def bake_tinted_material(slot, output_directory):
     names = [f"TintSource{name}" for name in "ABCDEFG"]
 
     if len(selectors) != 8 or any(name not in uniforms for name in names):
-        print(f"WARNING: Tint bake skipped for {slot.material_uid:016X}: Missing source parameters", flush=True)
-        return slot
+        missing = [name for name in names if name not in uniforms]
+        if len(selectors) != 8:
+            missing.append(f"TintSourceSelectors ({len(selectors)}/8 values)")
+        reason = "Tint bake skipped. Missing or incomplete: " + ", ".join(missing)
+        print(f"WARNING: {slot.material_uid:016X}: {reason}", flush=True)
+        return replace(slot, fallback_reason=reason)
 
     # 0 source alpha selects the untinted base color for this shader
     with Image.open(Path(output_directory) / slot.diffuse) as source:
@@ -224,8 +230,17 @@ def bake_tinted_material(slot, output_directory):
     second_is_verified_gray = selectors[4] == 2 and second_uid == 0x119CC47A7 and uniforms["TintSourceE"][3] == 0.0
 
     if not first_is_default or selectors[5] != 3 or not (second_is_default or second_is_verified_gray):
-        print(f"WARNING: Tint bake skipped for {slot.material_uid:016X}: Unresolved custom texture", flush=True)
-        return slot
+        textures = dict(slot.shader_textures)
+        details = []
+        for name, start in (("TintCustom0", 0), ("TintCustom1", 4)):
+            mode, role, low, high = map(int, selectors[start:start + 4])
+            uid = low | (high << 32)
+            image = textures.get(name) or ("unresolved" if uid else "none requested")
+            details.append(f"{name}(mode={mode}, role={role}, spec={uid:016X}, image={image})")
+
+        reason = "Tint bake skipped. No supported bake for: " + ", ".join(details) + f", TintSourceE.w={uniforms['TintSourceE'][3]:g}. Using source albedo."
+        print(f"WARNING: {slot.material_uid:016X}: {reason}", flush=True)
+        return replace(slot, fallback_reason=reason)
 
     custom_mask = (
         (128 / 255,) * 3
@@ -240,12 +255,10 @@ def bake_tinted_material(slot, output_directory):
         baked = tint_image(source, [uniforms[name] for name in names], custom_mask=custom_mask)
         baked.save(directory / filename, compress_level=3)
 
-    mask_description = (
-        "verified shared gray texture"
-        if custom_mask is not None
-        else "no custom texture UID. Default mask approximated as black"
-    )
-
+    fallback_reason = None
+    if custom_mask is None:
+        fallback_reason = "TintCustom1 has no source UID. High-alpha gain uses linear TintSourceC.rgb * TintSourceE.w."
+    mask_description = fallback_reason or "verified shared gray texture"
     print(f"Experimental tint bake: {slot.material_uid:016X} (custom mask: {mask_description})", flush=True)
 
     extra_uniforms = (("ExperimentalTintRegionSRGBV3", (1.0,)),)
@@ -258,4 +271,5 @@ def bake_tinted_material(slot, output_directory):
         solid_color=(1.0, 1.0, 1.0, 1.0),
         shader_textures=slot.shader_textures + (("SourceAlbedo", slot.diffuse),),
         shader_uniforms=slot.shader_uniforms + extra_uniforms,
+        fallback_reason=fallback_reason,
     )
