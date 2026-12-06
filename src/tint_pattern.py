@@ -151,7 +151,9 @@ def bake_pattern_material(slot, directory, uniforms):
     if selectors[0] == 0 and first_uid != 0:
         return None
 
-    if pattern is None or uniforms["TintSourceE"][3] != 0.0 or selectors[0] not in (0, 2) or selectors[4] not in (0, 2) or selectors[1] != 7 or selectors[5] != 3 or (first_uid != 0 and detail is None):
+    second_uid = int(selectors[6]) | (int(selectors[7]) << 32)
+    albedo_pattern = selectors[4] == 2 and selectors[5] == 0 and second_uid != 0
+    if pattern is None or uniforms["TintSourceE"][3] != 0.0 or selectors[0] not in (0, 2) or selectors[4] not in (0, 2) or selectors[1] != 7 or (selectors[5] != 3 and not albedo_pattern) or (first_uid != 0 and detail is None):
         return None
 
     directory = Path(directory)
