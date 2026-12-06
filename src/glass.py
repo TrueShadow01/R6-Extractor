@@ -258,6 +258,10 @@ def apply_optical_preview(material, slot):
         pbr["metallicFactor"] = 0.0
         pbr["roughnessFactor"] = profile[1]
 
+        # Alibi uses a single sheet for the amber visor
+        if (shader, slot.material_uid) == (0x523BA2BF, 0x1987553C8E):
+            material["doubleSided"] = True
+
         if (shader, slot.material_uid) == (0x0000000841DC11F9, 0x0000000A1C33B4E0):
             pbr["baseColorFactor"][:3] = [channel * 0.04 for channel in pbr["baseColorFactor"][:3]]
             extras["siegeOpticalApproximation"] += (" Castle opaque black tint is a approximation.")

@@ -177,6 +177,17 @@ def apply_glass_preview(material, principled, extras):
 
     coverage = node("ShaderNodeMixShader", "Source opacity coverage")
     coverage.inputs[0].default_value = opacity
+
+    if (extras.get("siegeShaderUid"), extras.get("siegeMaterialUid") == ("00000000523BA2BF", "0000001987553C8E",)):
+        tint = node("ShaderNodeMixRGB", "Amber transmission tint (approx.)")
+        tint.inputs[0].default_value = opacity
+        tint.inputs[1].default_value = (1.0, 1.0, 1.0, 1.0)
+        connect(source(principled.inputs["Base Color"]), tint.inputs[2])
+        links.new(tint.outputs[0], transparent.inputs["Color"])
+
+        # keep a small diffuse contribution for the illuminated visor surface
+        coverage.inputs[0].default_value = opacity * 0.25
+
     links.new(transparent.outputs[0], coverage.inputs[1])
     links.new(diffuse.outputs[0], coverage.inputs[2])
 
