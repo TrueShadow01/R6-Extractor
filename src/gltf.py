@@ -514,6 +514,10 @@ def _apply_material_approximations(material: dict, slot: MaterialTextures, extra
             extras["siegeMaterialApproximation"] = "Source A/B colors and head color. Approximate legacy tint and texture modulation."
 
 _HAIR_ALPHA_GAINS = {
+    # Default Brava
+    (0x5B55F394DC, 0x5B55F3948C, 0x3051C028, "0000005A12C0A877.png"): 1.6,
+    # Brava — Roughshod Charge
+    (0x61B2D10ECC, 0x61B2D10EB5, 0x55B93242F6, "00000061B2D1112C.png"): 1.6,
     # Default Hibana
     (0x156B7341CD, 0x75D0E1C70, 0x3051C028, "000000075D0E171C.png"): 2.4,
     # Twitch — Maquis
