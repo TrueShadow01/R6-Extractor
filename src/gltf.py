@@ -52,6 +52,7 @@ TRIANGLES = 4
 # Confirmed Siege shader transparency behavior
 # Unknown shaders still use the image alpha fallback
 OPAQUE_SHADER_UIDS = {
+    0x00000053AFDB73B0, # face skin with detail textures
     0x000000003CAE6B71, # skin
     0x0000000841DC11F9, # tinted headgear
     0x0000001397A32F38, # solid cosmetic mask
