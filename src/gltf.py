@@ -1103,12 +1103,20 @@ def write_gltf(model_uid: int, parts: Iterable[MeshPartLike], output_directory: 
         _apply_gadget_optics(material, model_uid, slot_textures)
         _set_glass_base_texture(material, slot_textures, output_directory, texture_cache, add_texture)
 
-        if slot_textures.shader_uid in (0x1397A32F38, 0x3CAE6B71, 0x3BD13B9E) and slot_textures.specular and material["alphaMode"] == "OPAQUE" and "siegeGlassPreviewV1" not in material.get("extras", {}):
+        packed_shaders = (0x1397A32F38, 0x3CAE6B71, 0x3BD13B9E, 0x3327005AD)
+        if slot_textures.shader_uid in packed_shaders and slot_textures.specular and material["alphaMode"] == "OPAQUE" and "siegeGlassPreviewV1" not in material.get("extras", {}):
             index = add_packed_metallic_roughness(slot_textures.specular)
             if index is not None:
                 pbr["metallicRoughnessTexture"] = {"index": index}
                 pbr["metallicFactor"] = 1.0
                 pbr["roughnessFactor"] = 1.0
+
+                if slot_textures.shader_uid == 0x3327005AD:
+                    extras = material["extras"]
+                    note = "Packed surface preview uses 1 - G for roughness. Per-material remapping is approximate."
+                    extras["siegeMaterialApproximation"] = " ".join(
+                        filter(None, (extras.get("siegeMaterialApproximation"), note))
+                    )
 
         materials.append(material)
 

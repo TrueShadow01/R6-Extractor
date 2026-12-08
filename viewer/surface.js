@@ -50,7 +50,8 @@ export async function applySiegeSurfaces(gltf, modelUrl) {
         const metalnessExponent = [
             "000000003BD13B9E",
             "000000003CAE6B71",
-            "0000001397A32F38"
+            "0000001397A32F38",
+            "00000003327005AD"
         ].includes(material.userData.siegeShaderUid) ? 2.2 : 1.0;
         material.userData.siegeMetalnessExponent = metalnessExponent;
 

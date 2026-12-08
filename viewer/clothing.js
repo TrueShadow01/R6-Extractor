@@ -1,6 +1,6 @@
 import * as THREE from "three";
 
-async function clothNormalLayers(material, layerNames, loader, baseUrl) {
+async function clothNormalLayers(material, layerNames, loadNormal) {
     const extras = material.userData;
     const uniforms = {};
     let declarations = "";
@@ -12,12 +12,8 @@ async function clothNormalLayers(material, layerNames, loader, baseUrl) {
         const repeat = extras.siegeShaderUniforms?.[layer + "_NormalRepeat"]?.[0];
         let sample = "vec2(0.5)";
 
-        if (file && Number.isFinite(repeat) && repeat > 0) {
-            const texture = await loader.loadAsync(new URL(file, baseUrl).href);
-            texture.flipY = false;
-            texture.colorSpace = THREE.NoColorSpace;
-            texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
-            texture.needsUpdate = true;
+        if(material.normalMap && file && Number.isFinite(repeat) && repeat > 0) {
+            const texture = await loadNormal(file);
 
             const name = "siegeWeave" + i;
             uniforms[name] = {value: texture};
@@ -57,7 +53,7 @@ async function clothNormalLayers(material, layerNames, loader, baseUrl) {
     };
 }
 
-export async function applySiegeClothing(gltf, modelUrl) {
+export async function applySiegeClothing(gltf, modelUrl, maxAnisotropy = 1) {
     const materials = new Set();
 
     gltf.scene.traverse(object => {
@@ -77,6 +73,20 @@ export async function applySiegeClothing(gltf, modelUrl) {
 
     const loader = new THREE.TextureLoader();
     const baseUrl = new URL(modelUrl, window.location.href);
+
+    const normalTextures = new Map();
+    async function loadNormal(file) {
+        if (!normalTextures.has(file)) {
+            const texture = await loader.loadAsync(new URL(file, baseUrl).href)
+            texture.flipY = false;
+            texture.colorSpace = THREE.NoColorSpace;
+            texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+            texture.anisotropy = maxAnisotropy;
+            texture.needsUpdate = true;
+            normalTextures.set(file, texture);
+        }
+        return normalTextures.get(file);
+    }
 
     for (const material of materials) {
         const extras = material.userData;
@@ -135,7 +145,7 @@ export async function applySiegeClothing(gltf, modelUrl) {
             patternExpression = expressions.join(" + ");
         }
 
-        const normals = await clothNormalLayers(material, layerNames, loader, baseUrl);
+        const normals = await clothNormalLayers(material, layerNames, loadNormal);
         let mask = null;
 
         if (!alphaLayers) {

@@ -61,7 +61,7 @@ def mesh_bounds(objects: list[bpy.types.Object]) -> tuple[Vector, Vector]:
 
     return minimum, maximum
 
-def apply_clothing_preview(material, spec, document, gltf_path):
+def apply_clothing_preview(material, spec, document, gltf_path, *, image_cache=None):
     extras = spec.get("extras", {})
     mask_name = extras.get("siegeMaskTexture")
     alpha_layers = extras.get("siegeShaderUniforms", {}).get("ClothingMaskMode") == [0.0]
@@ -108,11 +108,18 @@ def apply_clothing_preview(material, spec, document, gltf_path):
     image_index = document["textures"][texture_index]["source"]
     diffuse_name = document["images"][image_index]["uri"]
 
+    if image_cache is None:
+        image_cache = {}
+
     def image_node(filename, color_space):
-        image = bpy.data.images.load(str(gltf_path.parent / filename), check_existing=True).copy()
-        image.colorspace_settings.name = color_space
+        path = str(gltf_path.parent / filename)
+        key = (path, color_space)
+        if key not in image_cache:
+            image = bpy.data.images.load(path, check_existing=True).copy()
+            image.colorspace_settings.name = color_space
+            image_cache[key] = image
         node = nodes.new("ShaderNodeTexImage")
-        node.image = image
+        node.image = image_cache[key]
         node.label = filename
         return node
 
@@ -554,6 +561,7 @@ def apply_packed_material_preview(material, principled, extras, gltf_path):
         "000000003BD13B9E",
         "000000003CAE6B71",
         "0000001397A32F38",
+        "00000003327005AD",
     }
     nodes = material.node_tree.nodes
     links = material.node_tree.links
@@ -644,6 +652,7 @@ def apply_siege_materials(gltf_path: Path, *, materials=None) -> None:
     }
 
     targets = tuple(bpy.data.materials) if materials is None else tuple(materials)
+    clothing_images = {}
     for material in targets:
         material_name = material.name
         if material_name not in extras_by_material:
@@ -681,7 +690,7 @@ def apply_siege_materials(gltf_path: Path, *, materials=None) -> None:
                 item for item in document["materials"]
                 if item["name"] == material_name
             )
-            apply_clothing_preview(material, spec, document, gltf_path)
+            apply_clothing_preview(material, spec, document, gltf_path, image_cache=clothing_images)
 
         if extras.get("siegeShaderUid") == "000000557005948D":
             apply_eye_preview(material, principled, extras)

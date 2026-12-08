@@ -165,7 +165,7 @@ try {
     for (const url of manifest.models) {
         const gltf = await loader.loadAsync(url);
         applySiegeMaterials(gltf);
-        await applySiegeClothing(gltf, url);
+        await applySiegeClothing(gltf, url, renderer.capabilities.getMaxAnisotropy());
         applySiegeGlass(gltf, url);
         await applySiegeSurfaces(gltf, url);
         const multisampled = renderer.getContext().getContextAttributes()?.antialias === true;
