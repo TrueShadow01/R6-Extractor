@@ -1080,7 +1080,7 @@ def write_gltf(model_uid: int, parts: Iterable[MeshPartLike], output_directory: 
                 and slot.diffuse and slot.normal and slot.specular
             ), None)
 
-            if atlas is None:
+            if atlas is not None:
                 slot_textures = replace(
                     slot_textures,
                     diffuse=atlas.diffuse,
