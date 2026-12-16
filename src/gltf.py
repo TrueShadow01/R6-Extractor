@@ -447,6 +447,7 @@ _OPAQUE_DIFFUSE_MATERIALS = {
     (0x3F3936A334, 0xA251826E, 0x3327005AD), # Montagne
     (0x59A6BD7EA9, 0x5909BEFCD3, 0x3327005AD), # Grim
     (0x5E8C093B6C, 0x5E1104D61B, 0x3327005AD), # Deimos
+    (0x5E8C093B6C, 0x5E88D3454A, 0x3327005AD), # Deimos propeller
     (0x5D048D31A9, 0x5D597E1AB1, 0x4787DF5D80), # Tubarão
 }
 
@@ -1069,6 +1070,24 @@ def write_gltf(model_uid: int, parts: Iterable[MeshPartLike], output_directory: 
             slot_textures = material_textures[material_id]
         else:
             slot_textures = replace(fallback_textures, fallback_reason=f"No material binding for slot {material_id}. Using model defaults.")
+
+        if model_uid == 0x5E8C093B6C and slot_textures.material_uid == 0x5E88D3454A and slot_textures.shader_uid == 0x3327005AD and not slot_textures.diffuse:
+            # DeathMARK blade UVs match shared drone atlas
+            atlas = next((
+                slot for slot in material_textures or ()
+                if slot.material_uid == 0x5E1104D61B
+                and slot.shader_uid == 0x3327005AD
+                and slot.diffuse and slot.normal and slot.specular
+            ), None)
+
+            if atlas is None:
+                slot_textures = replace(
+                    slot_textures,
+                    diffuse=atlas.diffuse,
+                    normal=atlas.normal,
+                    specular=atlas.specular,
+                    fallback_reason="DeathMARK propeller uses the drone atlas inferred from its UVs.",
+                )
 
         if model_uid == 0x000000156B734198 and slot_textures.material_uid == 0x00000001134CB4E0 and slot_textures.shader_uid == 0x000000003BD13B9E:
             slot_textures = _with_lens_profile(slot_textures, 0.60)
