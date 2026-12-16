@@ -1137,6 +1137,14 @@ def write_gltf(model_uid: int, parts: Iterable[MeshPartLike], output_directory: 
                         filter(None, (extras.get("siegeMaterialApproximation"), note))
                     )
 
+        # Iana Unit Designation sleeve feathers use diffuse alpha for cutouts
+        if model_uid == 0x59FF6EF5F0 and slot_textures.material_uid == 0x59FF6EF55D and slot_textures.shader_uid == 0x1397A32F38 and slot_textures.diffuse == "00000056611FF07F.png":
+            material.update(
+                alphaMode="MASK",
+                alphaCutoff=0.5,
+                doubleSided=True,
+            )
+
         materials.append(material)
 
     document = {
