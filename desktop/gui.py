@@ -15,8 +15,8 @@ from PySide6.QtWidgets import (
     QCheckBox, QMessageBox, QComboBox, QInputDialog
 )
 
-from src.operator_registry import read_operator_registry
-from src.elite_skins import EliteOutfit, read_elite_outfits
+from src.operator_registry import default_operators, load_registry_snapshot
+from src.elite_skins import EliteOutfit, elite_outfits
 from src.model import operator_model_jobs
 from src.environment import ENVIRONMENT_GROUPS, EnvironmentAsset
 from src.gadgets import Gadget, GADGETS, validate_gadget
@@ -59,9 +59,10 @@ class RegistryLoader(QThread):
 
     def run(self):
         try:
-            operators = read_operator_registry(self.archive)
+            snapshot = load_registry_snapshot(self.archive)
+            operators = default_operators(snapshot)
             try:
-                outfits = read_elite_outfits(self.archive.parent)
+                outfits = elite_outfits(snapshot)
             except (OSError, ValueError) as error:
                 self.loaded.emit(operators, (), f"Elite outfits unavailable: {error}")
             else:

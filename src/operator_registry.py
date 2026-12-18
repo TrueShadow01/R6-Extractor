@@ -176,9 +176,17 @@ def _default_part(records: dict[int, list[RegistryRecord]], item_uid: int, slot:
 
     return DefaultPart(item_uid, appearance_uid, tuple(groups))
 
-def read_operator_registry(archive: str | Path) -> tuple[DefaultOperator, ...]:
-    records = _read_records(Path(archive).expanduser().resolve())
+@dataclass(frozen=True)
+class RegistrySnapshot:
+    archive: Path
+    records: dict[int, list[RegistryRecord]]
+    roster: tuple[int, ...]
+
+def load_registry_snapshot(archive: str | Path) -> RegistrySnapshot:
+    archive = Path(archive).expanduser().resolve()
+    records = _read_records(archive)
     registry = _record(records, REGISTRY_UID, REGISTRY_TYPE)
+
     count = _u32(registry.data, ROSTER_COUNT_OFFSET)
     if not 1 <= count <= 512:
         raise ValueError("Unsupported operator roster count or registry layout")
@@ -187,8 +195,16 @@ def read_operator_registry(archive: str | Path) -> tuple[DefaultOperator, ...]:
     if len(set(roster)) != count:
         raise ValueError("Duplicate UIDs in the operator roster")
 
+    return RegistrySnapshot(archive, records, roster)
+
+def read_operator_registry(archive: str | Path) -> tuple[DefaultOperator, ...]:
+    return default_operators(load_registry_snapshot(archive))
+
+def default_operators(snapshot: RegistrySnapshot) -> tuple[DefaultOperator, ...]:
+    records = snapshot.records
     operators = []
-    for uid in roster:
+
+    for uid in snapshot.roster:
         operator = _record(records, uid, OPERATOR_TYPE)
         dependency_count = _u32(operator.data, 4)
         if dependency_count > 4096:
