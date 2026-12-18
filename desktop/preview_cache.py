@@ -20,6 +20,20 @@ from app_runtime import (
 )
 from src.operator_registry import read_operator_registry
 from src.model import operator_model_jobs
+from src import game_paths
+
+CACHE_VERSION = 102
+MANIFEST_NAME = "preview.json"
+GENERATION_LENGTH = 24
+_UID_RE = re.compile(r"[0-9A-F]{16}")
+_GENERATION_RE = re.compile(rf"[0-9a-f]{{{GENERATION_LENGTH}}}")
+
+def _is_generation(directory, root):
+    return (
+        directory.parent.parent == root
+        and _UID_RE.fullmatch(directory.parent.name) is not None
+        and _GENERATION_RE.fullmatch(directory.name) is not None
+    )
 
 def cache_root():
     return application_directory().resolve() / "output" / "preview-cache"
@@ -59,12 +73,10 @@ class CacheLease:
         self.lock = None
         key = "all"
         if generation is not None:
-            relative = Path(generation).resolve().relative_to(cache_root().resolve())
-            if len(relative.parts) != 2:
+            directory = Path(generation).resolve()
+            if not _is_generation(directory, cache_root().resolve()):
                 raise ValueError("Invalid cache generation")
-            key = "_".join(relative.parts)
-            if not re.fullmatch(r"[0-9A-F]{16}_[0-9a-f]{24}", key):
-                raise ValueError("Invalid cache generation")
+            key = f"{directory.parent.name}_{directory.name}"
 
         with _cache_gate() as folder:
             lock = _lock(folder / f"use-{key}-{uuid.uuid4().hex}.lock")
@@ -83,6 +95,37 @@ class CacheLease:
     def __exit__(self, *args):
         self.close()
 
+def read_preview_manifest(path, *, allow_old=False, check_resources=True):
+    """Validate a preview before reuse, display or cleanup"""
+    root = path.parent
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError("Invalid preview manifest")
+
+    version = data.get("version")
+    if type(version) is not int or (not allow_old and version != CACHE_VERSION):
+        raise ValueError("Invalid preview version")
+    if data.get("operator_uid") != root.parent.name or not isinstance(data.get("operator_name"), str):
+        raise ValueError("Invalid preview identity")
+
+    models = data.get("models")
+    if not isinstance(models, list) or not models:
+        raise ValueError("Incomplete preview")
+
+    exists = model_files_exist if check_resources else Path.is_file
+    for relative in models:
+        if not isinstance(relative, str):
+            raise ValueError("Invalid preview model path")
+
+        item = Path(relative)
+        if item.anchor or ".." in item.parts or item.suffix.lower() != ".gltf":
+            raise ValueError(f"Invalid preview model: {relative}")
+
+        model = (root / item).resolve()
+        if not model.is_relative_to(root) or not exists(model):
+            raise ValueError(f"Incomplete preview model: {relative}")
+    return data
+
 def _generation_size(directory):
     """Validate the manifest and model files, then return the generation size in bytes"""
     total = 0
@@ -95,25 +138,13 @@ def _generation_size(directory):
         if stat.S_ISDIR(info.st_mode):
             pending.extend(path.iterdir())
         elif stat.S_ISREG(info.st_mode):
-            if path != directory / "preview.json" and path.suffix not in {".gltf", ".bin", ".png"}:
+            if path != directory / MANIFEST_NAME and path.suffix not in {".gltf", ".bin", ".png"}:
                 raise ValueError("Unexpected file in cache generation")
             total += info.st_size
         else:
             raise ValueError("Unexpected cache entry")
 
-    document = json.loads((directory / "preview.json").read_text(encoding="utf-8"))
-
-    if document["operator_uid"] != directory.parent.name or type(document["version"]) is not int:
-        raise ValueError("Invalid preview manifest")
-
-    models = document["models"]
-    if not isinstance(models, list) or not models:
-        raise ValueError("Incomplete preview")
-
-    for relative in models:
-        model = (directory / relative).resolve()
-        if not model.is_relative_to(directory) or not model_files_exist(model):
-            raise ValueError("Incomplete preview")
+    read_preview_manifest(directory / MANIFEST_NAME, allow_old=True)
     return total
 
 def clean_preview_cache(*, keep=None, protected=(), remove=False):
@@ -135,7 +166,7 @@ def clean_preview_cache(*, keep=None, protected=(), remove=False):
         _plain(root)
         root = root.resolve()
 
-        if keep is not None and (keep.parent.parent != root or not re.fullmatch(r"[0-9A-F]{16}", keep.parent.name) or not re.fullmatch(r"[0-9a-f]{24}", keep.name)):
+        if keep is not None and not _is_generation(keep, root):
             raise ValueError("Invalid retained preview")
 
         active = set()
@@ -151,7 +182,7 @@ def clean_preview_cache(*, keep=None, protected=(), remove=False):
             return result
 
         for operator in root.iterdir():
-            if not re.fullmatch(r"[0-9A-F]{16}", operator.name):
+            if not _UID_RE.fullmatch(operator.name):
                 continue
             if keep is not None and operator != keep.parent:
                 continue
@@ -161,7 +192,7 @@ def clean_preview_cache(*, keep=None, protected=(), remove=False):
                     continue
 
                 for directory in operator.iterdir():
-                    if not re.fullmatch(r"[0-9a-f]{24}", directory.name):
+                    if not _GENERATION_RE.fullmatch(directory.name):
                         continue
 
                     key = f"{operator.name}_{directory.name}"
@@ -176,7 +207,7 @@ def clean_preview_cache(*, keep=None, protected=(), remove=False):
                     try:
                         _plain(directory)
                         try:
-                            _plain(directory / "preview.json")
+                            _plain(directory / MANIFEST_NAME)
                         except FileNotFoundError:
                             # interrupted export has no completion manifest
                             result["skipped"] += 1
@@ -200,8 +231,6 @@ def clean_preview_cache(*, keep=None, protected=(), remove=False):
 def prepare_preview(game, operator_uid, *, operator=None):
     with CacheLease():
         return _prepare_preview(game, operator_uid, operator=operator)
-
-CACHE_VERSION = 102
 
 def model_files_exist(model):
     """Check the glTF and its external buffers/images"""
@@ -228,10 +257,10 @@ def _prepare_preview(game, operator_uid, *, operator=None):
 
     game = Path(game).resolve()
     project = application_directory()
-    database = project / "output" / "r6-assets.sqlite"
-    registry = game / "datapc64.forge"
-    mesh_archive = game / "datapc64_merged_bnk_mesh.forge"
-    depgraph = game / "datapc64_ondemand.depgraphbin"
+    database = project / game_paths.ASSET_DATABASE
+    registry = game / game_paths.REGISTRY_ARCHIVE
+    mesh_archive = game / game_paths.MESH_ARCHIVE
+    depgraph = game / game_paths.DEPGRAPH
 
     for path in (database, registry, mesh_archive, depgraph):
         if not path.is_file():
@@ -248,23 +277,19 @@ def _prepare_preview(game, operator_uid, *, operator=None):
             [CACHE_VERSION, operator_uid, signature],
             separators=(",", ":")
         ).encode("utf-8")
-    ).hexdigest()[:24]
+    ).hexdigest()[:GENERATION_LENGTH]
 
-    directory = project / "output" / "preview-cache" / f"{operator_uid:016X}" / key
-    manifest = directory / "preview.json"
+    directory = cache_root() / f"{operator_uid:016X}" / key
+    manifest = directory / MANIFEST_NAME
 
     if manifest.is_file():
         try:
-            saved = json.loads(manifest.read_text(encoding="utf-8"))
-            models = [
-                directory / relative
-                for relative in saved["models"]
-            ]
-            if models and all(model_files_exist(model) for model in models):
-                print(f"Using cached preview: {manifest}", flush=True)
-                return manifest
-        except (OSError, ValueError, KeyError, TypeError):
+            read_preview_manifest(manifest)
+        except (OSError, ValueError):
             pass
+        else:
+            print(f"Using cached preview: {manifest}", flush=True)
+            return manifest
 
     if operator is None:
         operator = next(
@@ -327,7 +352,7 @@ def _prepare_preview(game, operator_uid, *, operator=None):
         "models": models,
     }
 
-    temporary = directory / "preview.json.tmp"
+    temporary = manifest.with_name(manifest.name + ".tmp")
     temporary.write_text(json.dumps(document, indent=2), encoding="utf-8")
     temporary.replace(manifest)
     print(f"Preview ready: {manifest}", flush=True)

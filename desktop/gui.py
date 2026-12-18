@@ -20,6 +20,7 @@ from src.elite_skins import EliteOutfit, elite_outfits
 from src.model import operator_model_jobs
 from src.environment import ENVIRONMENT_GROUPS, EnvironmentAsset
 from src.gadgets import Gadget, GADGETS, validate_gadget
+from src import game_paths
 from desktop.audio_tab import AudioTab
 from desktop.preview_widget import PreviewWidget
 from desktop.preview_cache import CacheLease, clean_preview_cache
@@ -232,7 +233,7 @@ class MainWindow(QMainWindow):
 
         layout.addWidget(self.settings_panel)
         self.settings_button.toggled.connect(self.settings_panel.setVisible)
-        needs_setup = not (Path(self.game_path.text().strip()) / "datapc64.forge").is_file()
+        needs_setup = not (Path(self.game_path.text().strip()) / game_paths.REGISTRY_ARCHIVE).is_file()
         self.settings_button.setChecked(needs_setup)
         self.settings_panel.setVisible(needs_setup)
 
@@ -390,7 +391,7 @@ class MainWindow(QMainWindow):
         if self.worker is not None or self.export_process is not None:
             return
 
-        archive = Path(self.game_path.text().strip()) / "datapc64.forge"
+        archive = Path(self.game_path.text().strip()) / game_paths.REGISTRY_ARCHIVE
         if not archive.is_file():
             self.report_error(f"Archive not found: {archive}")
             return
@@ -565,9 +566,9 @@ class MainWindow(QMainWindow):
         operator, game = selection
 
         project = application_directory()
-        archive = game / "datapc64_merged_bnk_mesh.forge"
-        depgraph = game / "datapc64_ondemand.depgraphbin"
-        database = project / "output" / "r6-assets.sqlite"
+        archive = game / game_paths.MESH_ARCHIVE
+        depgraph = game / game_paths.DEPGRAPH
+        database = project / game_paths.ASSET_DATABASE
 
         for path in (archive, depgraph, database):
             if not path.is_file():
@@ -918,8 +919,8 @@ class MainWindow(QMainWindow):
 
         value = self.game_path.text().strip()
         game = Path(value).resolve()
-        if not value or not (game / "datapc64.forge").is_file():
-            self.report_error("Choose a Siege folder containing datapc64.forge")
+        if not value or not (game / game_paths.REGISTRY_ARCHIVE).is_file():
+            self.report_error(f"Choose a Siege folder containing {game_paths.REGISTRY_ARCHIVE}")
             return
 
         project = application_directory()
@@ -928,7 +929,7 @@ class MainWindow(QMainWindow):
             self.report_error(f"CLI not found: {script}")
             return
 
-        self.index_database = project / "output" / "r6-assets.sqlite"
+        self.index_database = project / game_paths.ASSET_DATABASE
         self.export_jobs = []
         self.export_decoder = codecs.getincrementaldecoder("utf-8")("replace")
         self.export_process = self._create_worker_process(self.read_export_output, self.asset_index_finished, project)

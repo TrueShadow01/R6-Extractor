@@ -8,6 +8,7 @@ from functools import cache, cached_property
 
 from src.index import scan_archive
 from src.parser import map_archive, read_container
+from src import game_paths
 
 def chunks(data, start, end, *, padded=False):
     while start + 8 <= end:
@@ -69,7 +70,7 @@ def subtitle_table(blob):
 
 def english_subtitles(game):
     rows = {}
-    path = game / "datapc64.forge"
+    path = game / game_paths.REGISTRY_ARCHIVE
     if path.is_file():
         with map_archive(path) as archive:
             for record in scan_archive(path):
@@ -85,7 +86,7 @@ def english_subtitles(game):
 
 def event_candidates(game):
     names = defaultdict(set)
-    path = game / "datapc64_ui_playgo.forge"
+    path = game / game_paths.UI_ARCHIVE
     if path.is_file():
         with map_archive(path) as archive:
             for record in scan_archive(path):

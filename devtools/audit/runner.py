@@ -13,6 +13,7 @@ from PIL import Image
 from app_runtime import application_directory
 from desktop.preview_cache import CACHE_VERSION, prepare_preview
 from src.operator_registry import read_operator_registry
+from src import game_paths
 
 AUDIT_VERSION = 2
 
@@ -139,7 +140,7 @@ def main(arguments=None):
     args = parser.parse_args(arguments)
 
     game = args.game.resolve()
-    operators = read_operator_registry(game / "datapc64.forge")
+    operators = read_operator_registry(game / game_paths.REGISTRY_ARCHIVE)
 
     if args.operators:
         wanted = {name.casefold() for name in args.operators}

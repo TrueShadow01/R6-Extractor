@@ -3,6 +3,8 @@
 import sys
 import traceback
 
+from src import game_paths
+
 def main():
     if len(sys.argv) > 1 and sys.argv[1] == "--worker":
         if len(sys.argv) < 3:
@@ -46,7 +48,7 @@ def main():
             if asset is None:
                 raise ValueError(f"Unknown environment model {uid}")
 
-            asset.source(game, application_directory() / "output" / "r6-assets.sqlite")
+            asset.source(game, application_directory() / game_paths.ASSET_DATABASE)
             prepare_preview(game, asset.uid, operator=asset)
             return 0
 

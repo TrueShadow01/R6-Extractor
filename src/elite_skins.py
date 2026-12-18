@@ -5,6 +5,7 @@ from pathlib import Path
 
 from src import operator_registry as registry
 from src.audio_names import english_subtitles
+from src import game_paths
 
 @dataclass(frozen=True)
 class EliteOutfit:
@@ -34,7 +35,7 @@ def _elite_part(item_uid, appearance):
     return registry.DefaultPart(item_uid, appearance.uid, (primary,))
 
 def read_elite_outfits(game: str | Path) -> tuple[EliteOutfit, ...]:
-    snapshot = registry.load_registry_snapshot(Path(game) / "datapc64.forge")
+    snapshot = registry.load_registry_snapshot(Path(game) / game_paths.REGISTRY_ARCHIVE)
     return elite_outfits(snapshot)
 
 def elite_outfits(snapshot: registry.RegistrySnapshot) -> tuple[EliteOutfit, ...]:

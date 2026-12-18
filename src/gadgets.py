@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from src import operator_registry as registry
+from src import game_paths
 
 @dataclass(frozen=True)
 class Gadget:
@@ -254,7 +255,7 @@ def validate_gadget(game, gadget):
     if get_gadget(gadget.uid) != gadget:
         raise ValueError("Gadget selection does not match the supported catalogue")
 
-    records = registry._read_records(Path(game) / "datapc64.forge", extra_types=_GADGET_RECORD_TYPES)
+    records = registry._read_records(Path(game) / game_paths.REGISTRY_ARCHIVE, extra_types=_GADGET_RECORD_TYPES)
     item, count, appearance = _read_equipped_appearance(records, gadget)
 
     if gadget.uid == 0x96ED81E97:

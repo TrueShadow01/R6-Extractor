@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
 
 from app_runtime import application_directory, worker_arguments, worker_executable
 from src.audio_library import inventory
+from src import game_paths
 
 class AudioTab(QWidget):
     def __init__(self, game_edit):
@@ -131,7 +132,7 @@ class AudioTab(QWidget):
         self.signature = None
         self.rows = []
         self.model.setStringList([])
-        if not archives or not (game / "datapc64.forge").is_file():
+        if not archives or not (game / game_paths.REGISTRY_ARCHIVE).is_file():
             self.status.setText("Choose the Siege installation folder in Settings.")
             return
 

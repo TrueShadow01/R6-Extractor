@@ -18,7 +18,7 @@ from PySide6.QtWebEngineWidgets import QWebEngineView
 from PySide6.QtWebChannel import QWebChannel
 
 from app_runtime import resource_directory
-from desktop.preview_cache import CacheLease
+from desktop.preview_cache import CacheLease, read_preview_manifest
 
 class MaterialBridge(QObject):
     material_selected = Signal(str)
@@ -411,18 +411,12 @@ class PreviewWidget(QWidget):
 
     def _load_manifest(self, path):
         path = Path(path).resolve()
-        document = json.loads(path.read_text(encoding="utf-8"))
+        document = read_preview_manifest(path, check_resources=False)
         root = path.parent
-
-        models = []
-        for relative in document["models"]:
-            model = (root / relative).resolve()
-            if not model.is_relative_to(root) or not model.is_file():
-                raise ValueError(f"Invalid preview model: {relative}")
-            models.append(f"/{self.token}/model/{quote(relative, safe='/')}")
-
-        if not models:
-            raise ValueError("Preview contains no models")
+        models = [
+            f"/{self.token}/model/{quote(relative, safe='/')}"
+            for relative in document["models"]
+        ]
 
         self.model_root = root
         self.manifest = {
