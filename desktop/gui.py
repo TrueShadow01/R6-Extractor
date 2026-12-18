@@ -6,7 +6,7 @@ import re
 import json
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QThread, Signal, QProcess, QSettings
+from PySide6.QtCore import Qt, QProcess, QSettings
 from PySide6.QtGui import QTextCursor, QIcon
 from PySide6.QtWidgets import (
     QApplication, QFileDialog, QLabel, QLineEdit, QListWidget,
@@ -15,17 +15,17 @@ from PySide6.QtWidgets import (
     QCheckBox, QMessageBox, QComboBox, QInputDialog
 )
 
-from src.operator_registry import default_operators, load_registry_snapshot
-from src.elite_skins import EliteOutfit, elite_outfits
+from src.elite_skins import EliteOutfit
 from src.model import operator_model_jobs
 from src.environment import ENVIRONMENT_GROUPS, EnvironmentAsset
 from src.gadgets import Gadget, GADGETS, validate_gadget
 from src import game_paths
 from desktop.audio_tab import AudioTab
 from desktop.preview_widget import PreviewWidget
-from desktop.preview_cache import CacheLease, clean_preview_cache
+from desktop.preview_cache import CacheLease
 from desktop.material_inspector import MaterialInspector
 from desktop.theme import STYLE_NAME, apply_modern_theme
+from desktop.workers import CacheCleaner, RegistryLoader
 from app_runtime import (
     worker_arguments,
     worker_executable,
@@ -50,44 +50,6 @@ class LogOutput(QPlainTextEdit):
 
         self.setTextCursor(cursor)
         self.ensureCursorVisible()
-
-class RegistryLoader(QThread):
-    loaded = Signal(object, object, str)
-    failed = Signal(object)
-
-    def __init__(self, archive, parent=None):
-        super().__init__(parent)
-        self.archive = archive
-
-    def run(self):
-        try:
-            snapshot = load_registry_snapshot(self.archive)
-            operators = default_operators(snapshot)
-            try:
-                outfits = elite_outfits(snapshot)
-            except (OSError, ValueError) as error:
-                self.loaded.emit(operators, (), f"Elite outfits unavailable: {error}")
-            else:
-                self.loaded.emit(operators, outfits, "")
-        except Exception as error:
-            self.failed.emit(f"{type(error).__name__}: {error}")
-
-class CacheCleaner(QThread):
-    def __init__(self, options, parent=None):
-        super().__init__(parent)
-        self.options = options
-        self.result = None
-
-    def run(self):
-        try:
-            self.result = clean_preview_cache(**self.options)
-        except Exception as error:
-            self.result = {
-                "count": 0,
-                "bytes": 0,
-                "skipped": 0,
-                "errors": [str(error)]
-            }
 
 class MainWindow(QMainWindow):
     def __init__(self, *, developer_mode=False):

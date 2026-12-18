@@ -63,7 +63,7 @@ def apply_modern_theme(app: QApplication) -> None:
             QPushButton:focus {
                 border-color: #42c8bd;
             }
-    
+
             QPushButton#primaryAction {
                 background: #42c8bd;
                 color: #102320;
@@ -79,13 +79,13 @@ def apply_modern_theme(app: QApplication) -> None:
             QPushButton#primaryAction:focus {
                 border-color: #e8edf4;
             }
-    
+
             QPushButton:disabled, QPushButton#primaryAction:disabled {
                 background: #242b35;
                 color: #798596;
                 border-color: #303947;
             }
-    
+
             QLineEdit, QPlainTextEdit, QListWidget {
                 background: palette(base);
                 color: palette(text);
@@ -109,7 +109,7 @@ def apply_modern_theme(app: QApplication) -> None:
                 background: #42c8bd;
                 color: #102320;
             }
-    
+
             QTabWidget::pane {
                 border: 1px solid #354050;
                 border-radius: 6px;
@@ -127,7 +127,7 @@ def apply_modern_theme(app: QApplication) -> None:
             QTabBar::tab:focus {
                 border: 1px solid #42c8bd;
             }
-    
+
             QLabel#inspectorHeading {
                 color: #e8edf4;
                 font-weight: 600;
@@ -174,7 +174,7 @@ def apply_modern_theme(app: QApplication) -> None:
                 border-color: #42c8bd;
                 color: #e8edf4;
             }
-    
+
             QCheckBox {
                 spacing: 8px;
                 padding: 3px;
