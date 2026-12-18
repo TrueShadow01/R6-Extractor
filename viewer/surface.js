@@ -61,7 +61,7 @@ export async function applySiegeSurfaces(gltf, modelUrl) {
         material.onBeforeCompile = function (shader, renderer) {
             previousCompile.call(this, shader, renderer);
 
-            // Victor, green is gloss. Aiden already blamed the lights - Blake
+            // The green channel stores gloss. Convert it to roughness with 1 - G
             shader.fragmentShader = shader.fragmentShader.replace(
                 "#include <roughnessmap_fragment>",
                 `

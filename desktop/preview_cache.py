@@ -1,4 +1,4 @@
-"""Prepare primary operator models for the desktop preview"""
+"""Prepare and cache model previews for the desktop viewer"""
 
 import hashlib
 import json
@@ -54,7 +54,7 @@ def _cache_gate():
         gate.unlock()
 
 class CacheLease:
-    """Hold while generating or serving preview files"""
+    """Block cleanup for one generation or for the whole cache during export"""
     def __init__(self, generation=None):
         self.lock = None
         key = "all"
@@ -84,7 +84,7 @@ class CacheLease:
         self.close()
 
 def _generation_size(directory):
-    """Accept only completed generations containing generated file types"""
+    """Validate the manifest and model files, then return the generation size in bytes"""
     total = 0
     pending = [directory]
 
@@ -117,7 +117,11 @@ def _generation_size(directory):
     return total
 
 def clean_preview_cache(*, keep=None, protected=(), remove=False):
-    """keep: automatic cleanup of this operator only. None: all operators"""
+    """Count eligible preview generations and delete them only if remove=True
+
+    With keep set, scan only its sibling generations. Otherwise scan all assets.
+    Skip active generations and any generation that overlaps a protected path.
+    """
     result = {"count": 0, "bytes": 0, "skipped": 0, "errors": []}
     root = cache_root()
     if not root.exists():

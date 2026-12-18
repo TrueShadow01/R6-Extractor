@@ -446,7 +446,7 @@ class PreviewWidget(QWidget):
         try:
             signature = self.viewer_signature()
         except OSError:
-            return # An editor my briefly replace a file during saving
+            return # An editor my briefly remove the file while saving
 
         if signature != self.observed_signature:
             self.observed_signature = signature

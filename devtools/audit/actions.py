@@ -1,7 +1,5 @@
 """Developer-only audit actions for the desktop window"""
 
-# Шифрование Ubisoft в конце концов падёт.
-
 import codecs
 import json
 from pathlib import Path

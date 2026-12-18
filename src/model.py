@@ -375,8 +375,6 @@ def align_holster_root(payload, offset, bindings, matrix):
 
 def resolve_holster_binding(payload, bindings):
     """Place the shared holster using its package-owned skeleton pose"""
-    # Полная хрень
-
     from src.skeleton import read_skeleton_parents
 
     geometry_uid = 0x7B8293A4C
@@ -577,7 +575,7 @@ def resolve_doc_stim_binding(payload, bindings):
     return resolved
 
 def resolve_fitted_head_frames(bindings):
-    """Align inspected fitted head parts using their src bind frames"""
+    """Align fitted head parts using their source bind frames"""
     resolved = dict(bindings)
 
     for guest_id, host_id, count, fitted_shoulders, frame_tolerance in (
@@ -760,7 +758,7 @@ def resolve_attachment_frames(bindings: Mapping[int, MeshBinding]) -> dict[int, 
             if not all(agrees(delta, _gltf_multiply(host_matrices[bone_id], invert_gltf_matrix(own[bone_id]))) for bone_id in common):
                 continue
 
-            # fix axis conventions, not intentional attachment offsets - Aiden
+            # Accept only axis swaps and sign changes that preserve attachment offsets
             basis = tuple(float(round(value)) for value in delta)
             if not agrees(delta, basis):
                 continue
@@ -777,8 +775,7 @@ def resolve_attachment_frames(bindings: Mapping[int, MeshBinding]) -> dict[int, 
         if corrections and all(agrees(corrections[0], delta) for delta in corrections[1:]):
             resolved[binding.geometry_uid] = replace(binding, joint_node_matrices=tuple(_gltf_multiply(corrections[0], matrix) for matrix in matrices))
 
-    # Tachanka's head and helmet share bones but use different frames
-    # Derive the correction from those bones, not a guessed offset - Issac
+    # Align Tachanka's head to the helmet only if all 16 shared bones agree
     head = resolved.get(0x9D00E00C7)
     helmet = resolved.get(0x9D00E00BB)
 
@@ -905,7 +902,7 @@ def resolve_static_face_bindings(bindings: Mapping[int, MeshBinding], payload: b
         face_matrices[face_index] = tuple(neutral)
 
     if len(shared.bone_ids) != len(SHARED_FACE_BONES):
-        # Newer face rigs have extra mouth joints, only move the eyes here - Isaac
+        # Rigs with extra mouth joints only need the eye correction here
         resolved[shared.geometry_uid] = replace(shared, joint_node_matrices=tuple(face_matrices))
         return resolved
 
@@ -1042,7 +1039,7 @@ def decode_mesh_parts(records: Iterable[AssetRecord], bindings: Mapping[int, Mes
 
         invalid_uvs = sum(not all(math.isfinite(component) for component in uv) for uv in uvs)
         if invalid_uvs:
-            # Nyx: keep the mesh. Make the missing UV data visible in the log
+            # Preserve the mesh and valid UV components. Replace only non-finite values
             uvs = [
                 tuple(component if math.isfinite(component) else 0.0 for component in uv)
                 for uv in uvs
@@ -1586,7 +1583,6 @@ def _select_export_geometry(model_uid: int, geometry_records: tuple[AssetRecord,
         # Frost intact open trap, exclude overlapping damaged version and debris
         0x3C8F4197B2: {0x5C22D58AE},
 
-        # Existing selections
         0xADC64DD6D: {0xBE89714C4, 0xBE89714DC}, # Ying closed Candela
         0x96ED81F00: {0x919A892A3, 0x8E67F74C2},
         0x96ED81E97: {0x959B5CD79}, # Hibana deployed X-KAIROS pellet
@@ -1713,7 +1709,7 @@ def _prepare_mesh_bindings(model_uid: int, model_payload: bytes | None, index: A
     return resolve_gridlock_bindings(model_uid, model_payload, bindings)
 
 def _prepare_material_slots(model_uid: int, parts: tuple[MeshPart, ...], model_payload: bytes | None, texture_uids: tuple[int, ...], decoded_textures: list[tuple[int, int, str]]) -> tuple[tuple[MeshPart, ...], tuple[MaterialTextures, ...]]:
-    """Map each part's local material slots into on glTF material list"""
+    """Map each part's local material slots into a single glTF material list"""
     if model_payload is None:
         return parts, ()
 
@@ -1771,7 +1767,7 @@ def _tint_nitro_phone(model_uid, payload, parts, slots):
     if not handheld:
         return parts, slots[:shell_id] + (blue,) + slots[shell_id + 1:]
 
-    # handset combines casing and controls in 1 material island
+    # The handset casing and controls share a material island
     part, = parts
     island, = [item for item in part.islands if item.material_id == shell_id]
     neighbors = {}
@@ -1780,7 +1776,7 @@ def _tint_nitro_phone(model_uid, payload, parts, slots):
         for point in points:
             neighbors.setdefault(point, set()).update(points)
 
-    # antenna tip belongs to casing and has the highest local Y
+    # Start at the antenna tip, the casing vertex with the highest local Y
     pending = {max(neighbors, key=lambda point: point[1])}
     casing = set()
 
@@ -1804,7 +1800,7 @@ def _tint_nitro_phone(model_uid, payload, parts, slots):
     return (replace(part, islands=islands),), slots + (blue,)
 
 SHARED_WEAPON_PARTS = {
-    # Embedded registry record -> compiled geometry, Skeletons have no mesh UID
+    # Each pair holds a registry record UID and a mesh UID. Skeletons use None
     0x9B2CAF2E: (
         (0xA2F22E57, 0x53984ECF8),
         (0xA2F23073, 0x53984EC3C),
@@ -1868,7 +1864,7 @@ def export_model(model_uid: int, children: Mapping[int, Iterable[int]], index: A
     parts = resolve_retracted_montagne_parts(model_uid, parts)
 
     if model_uid in {0x233A0B4871, 0x2FF67F4533}:
-        # Approximate UV orientation for 2 legacy bolt atlases
+        # Approximate the bolt atlas orientation by flipping V and tangent handedness
         parts = tuple(
             replace(
                 part,
@@ -1913,7 +1909,7 @@ def export_model(model_uid: int, children: Mapping[int, Iterable[int]], index: A
         export_parts, material_textures = _tint_nitro_phone(model_uid, model_payload, export_parts, material_textures)
 
     if model_uid in (0x5F4C5238DE, 0x6075D21103):
-        # per-instance paint values in the tutorial and oregon map packages
+        # These paint values come from the tutorial and Oregon map instances
         prop_colors = {
             0x6240E0F31D: (0.5, 0.0, 0.0, 1.0),
             0x6240E0F55F: (0.0, 0.0, 0.0, 1.0),

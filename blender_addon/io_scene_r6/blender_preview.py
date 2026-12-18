@@ -1,4 +1,4 @@
-"""Render prepared operator glTF files as review thumbnails in Blender"""
+"""Import Siege glTF models, rebuild materials and render review thumbnails"""
 
 from __future__ import annotations
 
@@ -510,7 +510,7 @@ def apply_eye_preview(material, principled, extras):
     pupil = mix("Pupil / Iris detail", texture.outputs["Alpha"], (0, 0, 0, 1), (1, 1, 1, 1))
     links.new(iris.outputs[0], pupil.inputs[2])
 
-    # preview mapping for current eye atla's right half
+    # Center the UVs on the right half of the eye atlas and double the U scale
     uv = nodes.new("ShaderNodeTexCoord")
     offset = nodes.new("ShaderNodeVectorMath")
     offset.operation = "SUBTRACT"
@@ -1396,7 +1396,7 @@ def apply_experimental_hair(material, principled, extras, gltf_path):
             2.0 / (2.0 ** (19.0 * gloss) + 2.0)
         ) ** 0.25
 
-        # Two lobes, still not a confession from the serializer - Aiden
+        # The anisotropy and highlight weights approximate the two hair lobes
         highlight.inputs["Anisotropy"].default_value = 0.8
         weighted = multiply_color(color, (0.125 * strength,) * 3 + (1.0,))
         connect(multiply_color(weighted, mask), highlight.inputs["Color"])

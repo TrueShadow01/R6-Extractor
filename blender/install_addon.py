@@ -44,7 +44,7 @@ def install(blender):
             for destination, source in sources.items():
                 package.write(source, destination)
 
-        # "only god knows what this does type shit" - Aiden
+        # Run inside Blender so the old add-on modules are unloaded before installation
         expression = f"""
 import bpy
 import addon_utils

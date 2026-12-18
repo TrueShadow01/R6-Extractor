@@ -1,4 +1,4 @@
-""" Lazy Oodle Kraken decompression support """
+"""Load the Oodle runtime on demand to decompress Kraken data"""
 
 from __future__ import annotations
 

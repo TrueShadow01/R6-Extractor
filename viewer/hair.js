@@ -72,7 +72,7 @@ export async function applyExperimentalHair(gltf, modelUrl, multisampled = false
                 const texture = await loader.loadAsync(new URL(filename, base).href);
                 texture.flipY = false;
                 texture.colorSpace = THREE.NoColorSpace;
-                texture.wrapS = texture.wrapT = THREE.RepeatWrapping; // same as defining both on separate lines for the same value
+                texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
                 textureCache.set(filename, texture);
             }
             mask = textureCache.get(filename);
@@ -140,7 +140,7 @@ export async function applyExperimentalHair(gltf, modelUrl, multisampled = false
                     #endif
                     material.diffuseColor = diffuseColor.rgb * hairB.z;
 
-                    // The studio reflection is still an approximation - Nyx
+                    // Approximate the two hair highlights under studio lighting
                     material.specularColor = clamp(material.hairMaskValue * 0.125 * (diffuseColor.rgb * hairA.z + mix(diffuseColor.rgb, vec3(1.0), hairB.y) * hairB.x), vec3(0.0), vec3(1.0));
                     material.specularF90 = clamp(material.hairMaskValue * 0.125 * (hairA.z + hairB.x), 0.0, 1.0);
                 `

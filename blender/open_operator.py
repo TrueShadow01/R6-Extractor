@@ -1,4 +1,4 @@
-"""Open a prepared operator in Blender 4.5 optionally saving a portable file"""
+"""Open a prepared model in Blender 4.5 and optionally save a portable .blend file"""
 
 import argparse
 import sys

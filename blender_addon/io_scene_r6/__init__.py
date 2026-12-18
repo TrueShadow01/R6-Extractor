@@ -1,4 +1,4 @@
-"""Import prepare Rainbow Six Siege operator exports"""
+"""Import prepared Rainbow Six Siege models into Blender"""
 
 from pathlib import Path
 import traceback
@@ -64,7 +64,7 @@ class IMPORT_SCENE_OT_r6_operator(bpy.types.Operator):
         except Exception:
             traceback.print_exc()
             self.report({"WARNING"}, f"Import stopped after {completed}/{len(models)} models. Partial objects may remain, Undo before retrying. See the system console for details.")
-            # Preserve a undo step for changes made before the failure
+            # Return FINISHED so the user can undo a partial import
             return {"FINISHED"}
 
         objects = [

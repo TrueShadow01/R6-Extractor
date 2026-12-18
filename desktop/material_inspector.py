@@ -162,7 +162,7 @@ class MaterialInspector(QWidget):
             self.textures.addItem("This material has no exported textures.")
             return
 
-        # Victor brough thumbnails. Blake can stop guessing from UIDs - Nyx
+        # Show each texture once per role, preserving the order of first use
         for role, uri in dict.fromkeys(references):
             path = (gltf_path.parent / unquote(uri)).resolve()
             item = QListWidgetItem(f"{role}\n{Path(unquote(uri)).name}")

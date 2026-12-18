@@ -19,7 +19,7 @@ export function installMaterialInspector(renderer, camera, model) {
         }
     );
 
-    // Isaac's floating panel moved in. Nyx finally found it a tab - Victor
+    // Keep the latest selection until the Qt bridge is ready
     const output = {
         set textContent(text) {
             if (bridge) {
@@ -51,7 +51,7 @@ export function installMaterialInspector(renderer, camera, model) {
         const vertices = new Float32Array(positions.count * 3);
         const vertex = new THREE.Vector3();
 
-        // Victor found the surface. Nyx brough the orange marker - Blake
+        // Build the outline from the posed vertices so it follows the visible mesh
         for (let index = 0; index < positions.count; index++) {
             mesh.getVertexPosition(index, vertex);
             vertex.toArray(vertices, index * 3);
@@ -189,7 +189,6 @@ export function installMaterialInspector(renderer, camera, model) {
         const eyeShader = extras.siegeShaderUid === "000000557005948D";
         const packedSurface = !eyeShader && Boolean(extras.siegePackedMaterialTexture) && Boolean(material.roughnessMap) && Boolean(material.metalnessMap);
 
-        // Victor asked for evidence. Nyx brought the actual settings - Aiden
         const diagnostics = [
             "Preview Surface: ",
             eyeShader ? "Roughness: Custom Eye Shader (Sclera / Iris)" : packedSurface ? "Roughness: 1 - Packed Texture G" : "Roughness Factor: " + (material.roughness ?? "N/A"),
@@ -240,6 +239,6 @@ export function installMaterialInspector(renderer, camera, model) {
         });
     }
 
-    // Blake can choose a layer without playing visor roulette - Isaac
+    // Expose layer selection to the Qt material inspector
     window.selectInspectorLayer = selectLayer;
 }

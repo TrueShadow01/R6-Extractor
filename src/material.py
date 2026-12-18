@@ -1015,7 +1015,7 @@ def resolve_material_texture_sets(payload: bytes, texture_uids: Collection[int],
                 )
             )
 
-            # Custom tint maps must not replace the base albedo - Blake
+            # TintCustom0 and TintCustom1 supply tint inputs. Keep the base albedo separate
             if selector_binding in ("TintCustom0", "TintCustom1"):
                 continue
 

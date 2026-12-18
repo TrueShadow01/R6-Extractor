@@ -1,4 +1,4 @@
-"""Source checked pilot gadget mappings"""
+"""Map operator gadgets to models and validate their source records"""
 
 from dataclasses import dataclass
 from pathlib import Path

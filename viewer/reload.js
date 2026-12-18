@@ -25,7 +25,7 @@ export function installPreviewReload(camera, controls, modelUrls) {
 
     button.disabled = false;
     button.onclick = () => {
-        // Isaac, reload the shaders. Leave Blake's camera alone - Victor
+        // Restore this camera only when the same model URLs reload
         try {
             sessionStorage.setItem(storageKey, JSON.stringify({
                 modelKey,

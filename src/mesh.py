@@ -1,4 +1,4 @@
-# Parse .forge mesh payloads
+"""Read mesh geometry, material islands and skin weights from Forge payloads"""
 
 import math
 import struct

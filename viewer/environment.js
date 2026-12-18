@@ -18,7 +18,7 @@ export function installStudioEnvironment(renderer, scene) {
         studio.add(mesh);
     }
 
-    // Aiden finally gets to blame the lights. Victor brough some - Nyx
+    // These panels provide reflections in the studio environment map
     panel([-4, 3, 4], [3, 5], 5);
     panel([4, 1, 2], [2, 4], 3);
     panel([0, 5, -1], [4, 3], 4);

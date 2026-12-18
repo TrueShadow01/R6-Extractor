@@ -1,4 +1,4 @@
-"""Basic Desktop UI for browsing default operator registry entries"""
+"""Browse, preview and export Siege models and audio in the desktop app"""
 
 import sys
 import codecs

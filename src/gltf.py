@@ -1,4 +1,4 @@
-"""Minimal dependency free glTF 2.0 writer for Siege models"""
+"""Export Siege meshes, materials and skeletons to glTF 2.0"""
 from __future__ import annotations
 
 from PIL import Image
@@ -49,8 +49,8 @@ UNSIGNED_INT = 5125
 
 TRIANGLES = 4
 
-# Confirmed Siege shader transparency behavior
-# Unknown shaders still use the image alpha fallback
+# Apply material overrides before shader rules when choosing the base alpha mode
+# Fall back to diffuse texture alpha when neither rule matches
 OPAQUE_SHADER_UIDS = {
     0x00000053AFDB73B0, # face skin with detail textures
     0x000000003CAE6B71, # skin
@@ -813,7 +813,7 @@ def _apply_iana_elite_thigh_tint(model_uid, slot, material, directory, add_textu
         base = image.convert("RGBA")
     with Image.open(directory / slot.mask) as image:
         thigh = image.getchannel("A")
-        # lower UV island belongs to the bodysuit. Midpoint is in the empty gap (not mentioning anyone but *someone* took a long time to tell me that, I know what you did)
+        # The midpoint falls between the thigh and bodysuit UV islands. Exclude the lower half
         thigh.paste(0, (0, thigh.height // 2, thigh.width, thigh.height))
         thigh = thigh.resize(base.size, Image.Resampling.BILINEAR)
 

@@ -1,4 +1,4 @@
-"""Standalone map props available in the Environment Tab"""
+"""Define map props and shared equipment for the Environment Tab"""
 from dataclasses import dataclass
 from pathlib import Path
 

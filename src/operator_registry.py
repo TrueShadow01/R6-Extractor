@@ -1,4 +1,4 @@
-"""Read default operator equipment from the inspected Siege registry layout"""
+"""Read the Siege registry and resolve default operator equipment"""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from pathlib import Path
 from src.metadata import InvalidFileMetadata, parse_file_metadata
 from src.parser import iter_container_offsets, map_archive, read_container
 
-# Эйден, Блейк, загляните в «Ubisoft Forge Offset», чтобы придумать, как автоматизировать процесс обнаружения
+# ROSTER_COUNT_OFFSET is relative to registry.data and can change between builds
 
 REGISTRY_UID = 0x0000005B9ACA7913
 REGISTRY_TYPE = 0xA7A495B9
@@ -183,6 +183,7 @@ class RegistrySnapshot:
     roster: tuple[int, ...]
 
 def load_registry_snapshot(archive: str | Path) -> RegistrySnapshot:
+    """Read the registry once so default and Elite lookups can share the same roster"""
     archive = Path(archive).expanduser().resolve()
     records = _read_records(archive)
     registry = _record(records, REGISTRY_UID, REGISTRY_TYPE)
