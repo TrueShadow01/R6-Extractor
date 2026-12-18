@@ -188,7 +188,7 @@ class _ProjectileSource:
     item_type: int
     dependency_count: int
     appearance_uid: int
-    layout: int | None # None selectes the compact world-item layout
+    layout: int | None # None selects the compact world-item layout
 
 _PROJECTILE_SOURCES = {
     0x23D027E29C: _ProjectileSource(0x2E78D2C22E, 0x593FD30BBC, 0x70A88F51, 1, 0x23D027E347, 0),

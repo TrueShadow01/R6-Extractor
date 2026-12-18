@@ -233,20 +233,39 @@ def prepare_preview(game, operator_uid, *, operator=None):
         return _prepare_preview(game, operator_uid, operator=operator)
 
 def model_files_exist(model):
-    """Check the glTF and its external buffers/images"""
-    if not model.is_file():
-        return False
-
+    """Check the external files written by the Siege preview exporter"""
     try:
         document = json.loads(model.read_text(encoding="utf-8"))
-        for group in ("buffers", "images"):
-            for resource in document.get(group, []):
-                uri = resource.get("uri", "")
-                if not uri or uri.startswith("data:"):
-                    continue
-                if not (model.parent / unquote(uri)).is_file():
+        if document["asset"]["version"] != "2.0":
+            return False
+
+        meshes = document["meshes"]
+        buffers = document["buffers"]
+        images = document.get("images", [])
+        if not isinstance(meshes, list) or not meshes:
+            return False
+        if not isinstance(buffers, list) or not buffers or not isinstance(images, list):
+            return False
+
+        for group, resources in (("buffers", buffers), ("images", images)):
+            for resource in resources:
+                uri = resource["uri"]
+                if not isinstance(uri, str) or not uri:
                     return False
-    except (OSError, ValueError, TypeError, AttributeError):
+
+                name = unquote(uri)
+                if Path(name).name != name or ":" in name or name == "..":
+                    return False
+
+                info = _plain(model.parent / name)
+                if not stat.S_ISREG(info.st_mode) or info.st_size == 0:
+                    return False
+
+                if group == "buffers":
+                    size = resource["byteLength"]
+                    if type(size) is not int or size != info.st_size:
+                        return False
+    except (OSError, ValueError, TypeError, KeyError):
         return False
 
     return True

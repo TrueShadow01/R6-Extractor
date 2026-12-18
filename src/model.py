@@ -1669,7 +1669,7 @@ def _align_tachanka_head(bindings: dict[int, MeshBinding], index: AssetIndex) ->
     helmet_frames = dict(zip(helmet.bone_ids, _default_joint_node_matrices(helmet)))
     shared_bones = body_frames.keys() & helmet_frames.keys()
     if HOST_HEAD_ROOT not in shared_bones or len(shared_bones) < 3:
-        raise ValueError("Insufficent shared bones for Tachanka head alignment")
+        raise ValueError("Insufficient shared bones for Tachanka head alignment")
 
     correction = _gltf_multiply(body_frames[HOST_HEAD_ROOT], invert_gltf_matrix(helmet_frames[HOST_HEAD_ROOT]))
     for bone_id in shared_bones:
