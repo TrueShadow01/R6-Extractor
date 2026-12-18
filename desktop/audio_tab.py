@@ -13,7 +13,8 @@ from PySide6.QtWidgets import (
     QSlider, QVBoxLayout, QWidget
 )
 
-from app_runtime import application_directory, worker_arguments, worker_executable
+from app_runtime import application_directory
+from desktop.processes import WorkerProcess
 from src.audio_library import inventory
 from src import game_paths
 
@@ -152,21 +153,25 @@ class AudioTab(QWidget):
             self.start("index", self.cache, self.refresh)
 
     def start(self, action, argument, on_success):
-        process = QProcess(self)
+        process = WorkerProcess(self)
         self.job = process
         self.update_buttons()
-        process.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
+        pending = ""
 
-        def read():
-            while process.canReadLine():
-                text = bytes(process.readLine()).decode("utf-8", "replace").strip()
-                if text:
-                    self.status.setText(text)
+        def read(text):
+            nonlocal pending
+            lines = (pending + text).split("\n")
+            pending = lines.pop()
+            for line in reversed(lines):
+                if line.strip():
+                    self.status.setText(line.strip())
+                    break
 
         def finish(ok):
             if self.job is not process:
                 return
-            read()
+            if pending.strip():
+                self.status.setText(pending.strip())
             self.job = None
             self.update_buttons()
             process.deleteLater()
@@ -177,18 +182,15 @@ class AudioTab(QWidget):
             elif self.game != Path(self.game_edit.text().strip()).resolve():
                 self.refresh()
 
-        def failed(error):
-            if error == QProcess.ProcessError.FailedToStart:
-                self.status.setText(process.errorString())
-                finish(False)
+        def failed(message):
+            self.status.setText(message)
+            finish(False)
 
-        process.readyReadStandardOutput.connect(read)
-        process.errorOccurred.connect(failed)
-        process.finished.connect(lambda code, status: finish(
-            code == 0 and status == QProcess.ExitStatus.NormalExit
-        ))
+        process.text_ready.connect(read)
+        process.start_failed.connect(failed)
+        process.finished.connect(lambda code, status: finish(code == 0 and status == QProcess.ExitStatus.NormalExit))
         self.status.setText("Reading audio library..." if action == "index" else "Preparing audio...")
-        process.start(worker_executable(), worker_arguments("audio-library", [action, self.game, argument]))
+        process.start_worker("audio-library", [action, self.game, argument])
 
     def submit(self, mode, target, rows, done):
         request = self.folder / "selection.json"

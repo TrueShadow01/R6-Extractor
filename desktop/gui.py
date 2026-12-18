@@ -1,7 +1,6 @@
 """Browse, preview and export Siege models and audio in the desktop app"""
 
 import sys
-import codecs
 import re
 import json
 from pathlib import Path
@@ -26,9 +25,8 @@ from desktop.preview_cache import CacheLease
 from desktop.material_inspector import MaterialInspector
 from desktop.theme import STYLE_NAME, apply_modern_theme
 from desktop.workers import CacheCleaner, RegistryLoader
+from desktop.processes import WorkerProcess
 from app_runtime import (
-    worker_arguments,
-    worker_executable,
     application_directory,
     resource_directory,
     external_program_environment
@@ -587,18 +585,16 @@ class MainWindow(QMainWindow):
             f"Exporting {operator.name} to {self.export_directory}"
         )
 
-        self.export_process = self._create_worker_process(self.read_export_output, self.export_part_finished, project)
-        self.set_export_busy(True)
+        self.prepare_process(self.export_part_finished, project)
         self.start_export_part()
 
-    def _create_worker_process(self, read_output, finished, directory=None) -> QProcess:
-        process = QProcess(self)
-        if directory is not None:
-            process.setWorkingDirectory(str(directory))
-        process.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
-        process.readyReadStandardOutput.connect(read_output)
+    def prepare_process(self, finished, directory=None, *, output=None, failed=None):
+        process = WorkerProcess(self, directory)
+        process.text_ready.connect(output or self.append_process_output)
+        process.start_failed.connect(failed or self.export_process_error)
         process.finished.connect(finished)
-        process.errorOccurred.connect(self.export_process_error)
+        self.export_process = process
+        self.set_export_busy(True)
         return process
 
     def set_export_busy(self, busy):
@@ -617,35 +613,18 @@ class MainWindow(QMainWindow):
         label, uid, destination = self.export_jobs.pop(0)
         number = self.export_total - len(self.export_jobs)
         self.export_expected_files = destination / f"{uid:016X}.gltf"
-        self.export_decoder = codecs.getincrementaldecoder("utf-8")("replace")
 
         self.statusBar().showMessage(f"Exporting {number}/{self.export_total}: {label} {uid:016X}")
-        self.export_process.start(worker_executable(), worker_arguments(
-            "cli",
-            self.export_arguments + [
-                    "--uid",
-                    f"{uid:016X}", "-o", str(destination)
-                ],
-            ),
-        )
+        self.export_process.start_worker("cli", self.export_arguments + ["--uid", f"{uid:016X}", "-o", destination])
 
-    def read_export_output(self, *, final: bool = False) -> str:
-        if self.export_process is None:
-            return ""
-
-        data = bytes(self.export_process.readAllStandardOutput())
-        text = self.export_decoder.decode(data, final=final)
-        if text:
-            self.log.moveCursor(QTextCursor.MoveOperation.End)
-            self.log.insertPlainText(text)
-            self.log.ensureCursorVisible()
-        return text
+    def append_process_output(self, text):
+        self.log.moveCursor(QTextCursor.MoveOperation.End)
+        self.log.insertPlainText(text)
+        self.log.ensureCursorVisible()
 
     def export_part_finished(self, exit_code, exit_status):
         if self.export_process is None:
             return
-
-        self.read_export_output(final=True)
 
         if exit_status != QProcess.ExitStatus.NormalExit or exit_code != 0:
             self.finish_export(False, f"Exporter failed (exit {exit_code}), see log.")
@@ -658,12 +637,9 @@ class MainWindow(QMainWindow):
             self.save_completed_export(self.export_operator_uid, self.export_model_files)
             self.finish_export(True, f"Export complete: {self.export_directory}")
 
-    def export_process_error(self, error):
-        if self.export_process is None:
-            return
-
-        if error == QProcess.ProcessError.FailedToStart:
-            self.finish_export(False, self.export_process.errorString())
+    def export_process_error(self, message):
+        if self.export_process is not None:
+            self.finish_export(False, message)
 
     def finish_export(self, success, message):
         if self.preview_job_lease is not None:
@@ -702,22 +678,14 @@ class MainWindow(QMainWindow):
             return
 
         self.export_jobs = []
-        self.export_decoder = codecs.getincrementaldecoder("utf-8")("replace")
-        self.export_process = self._create_worker_process(self.read_export_output, self.blender_install_finished, script.parent)
-
-        self.set_export_busy(True)
+        self.prepare_process(self.blender_version_finished, script.parent)
         self.log.appendPlainText(f"Checking and installing into {blender}")
         self.statusBar().showMessage("Installing Blender 4.5 add-on...")
-        self.export_process.start(
-            worker_executable(),
-            worker_arguments("install", [str(blender)]),
-        )
+        self.export_process.start_worker("install", [blender])
 
     def blender_install_finished(self, exit_code, exit_status):
         if self.export_process is None:
             return
-
-        self.read_export_output(final=True)
 
         success = exit_status == QProcess.ExitStatus.NormalExit and exit_code == 0
         message = "R6 add-on installed and enabled in Blender 4.5" if success else f"Blender installation failed (exit {exit_code}), see log"
@@ -793,24 +761,20 @@ class MainWindow(QMainWindow):
         self.blender_launch_models = models
         self.blender_launch_gadget = isinstance(operator, (Gadget, EnvironmentAsset))
         self.blender_launch_ik = self.ik_checkbox.isChecked() and not self.blender_launch_gadget
-        self.blender_version_output = bytearray()
-
-        self.export_process = self._create_worker_process(self.read_blender_version, self.blender_version_finished)
-        self.set_export_busy(True)
+        self.blender_version_output = ""
+        self.prepare_process(self.blender_version_finished, output=self.read_blender_version)
         self.statusBar().showMessage("Checking Blender version...")
         with external_program_environment():
             self.export_process.start(str(blender), ["--version"])
 
-    def read_blender_version(self):
-        if self.export_process is not None:
-            self.blender_version_output.extend(bytes(self.export_process.readAllStandardOutput()))
+    def read_blender_version(self, text):
+        self.blender_version_output += text
 
     def blender_version_finished(self, exit_code, exit_status):
         if self.export_process is None:
             return
 
-        self.read_blender_version()
-        output = self.blender_version_output.decode("utf-8", errors="replace")
+        output = self.blender_version_output
         match = re.search(r"^Blender (\d+)\.(\d+)\.", output, re.MULTILINE)
         valid = exit_status == QProcess.ExitStatus.NormalExit and exit_code == 0 and match is not None and match.groups() == ("4", "5")
         if not valid:
@@ -859,10 +823,8 @@ class MainWindow(QMainWindow):
         project = application_directory()
         output = project / "output" / "audio"
         destination = output / Path(archive).stem
-        self.export_decoder = codecs.getincrementaldecoder("utf-8")("replace")
 
         def finished(exit_code, exit_status):
-            self.read_export_output(final=True)
             ok = exit_status == QProcess.ExitStatus.NormalExit and exit_code == 0
             message = (
                 f"Audio job finished. Output folder: {destination}"
@@ -870,17 +832,10 @@ class MainWindow(QMainWindow):
             )
             self.finish_export(ok, message)
 
-        self.export_process = self._create_worker_process(self.read_export_output, finished, project)
-        self.set_export_busy(True)
+        self.prepare_process(finished, project)
         self.log.appendPlainText(f"Extracting audio from {Path(archive).name}")
         self.statusBar().showMessage("Extracting audio...")
-        self.export_process.start(
-            worker_executable(),
-            worker_arguments("cli", [
-                "audio", archive, "-o", output,
-                "--limit", str(limit), "--search", query.strip()
-            ])
-        )
+        self.export_process.start_worker("cli", ["audio", archive, "-o", output, "--limit", str(limit), "--search", query.strip()])
 
     def build_asset_index(self):
         if self.worker is not None or self.export_process is not None:
@@ -900,25 +855,14 @@ class MainWindow(QMainWindow):
 
         self.index_database = project / game_paths.ASSET_DATABASE
         self.export_jobs = []
-        self.export_decoder = codecs.getincrementaldecoder("utf-8")("replace")
-        self.export_process = self._create_worker_process(self.read_export_output, self.asset_index_finished, project)
-
-        self.set_export_busy(True)
+        self.prepare_process(self.asset_index_finished, project)
         self.log.appendPlainText(f"Building/updating asset index from {game}")
         self.statusBar().showMessage("Indexing game archives...")
-        self.export_process.start(
-            worker_executable(),
-            worker_arguments(
-                "cli",
-                ["index", str(game), "-o", str(self.index_database)]
-            ),
-        )
+        self.export_process.start_worker("cli", ["index", game, "-o", self.index_database])
 
     def asset_index_finished(self, exit_code, exit_status):
         if self.export_process is None:
             return
-
-        self.read_export_output(final=True)
 
         if exit_status != QProcess.ExitStatus.NormalExit or exit_code != 0:
             self.finish_export(False, f"Indexing reported errors (exit {exit_code}), see log. The index may be partial.")
@@ -944,10 +888,8 @@ class MainWindow(QMainWindow):
 
         self.preview_output = ""
         self.export_jobs = []
-        self.export_decoder = codecs.getincrementaldecoder("utf-8")("replace")
-        self.export_process = self._create_worker_process(self.read_preview_output, self.preview_prepared, application_directory())
+        self.prepare_process(self.preview_prepared, application_directory(), output=self.read_preview_output)
 
-        self.set_export_busy(True)
         if isinstance(operator, EnvironmentAsset):
             preview_worker = "environment-preview"
         elif isinstance(operator, Gadget):
@@ -959,15 +901,11 @@ class MainWindow(QMainWindow):
 
         self.preview.show_loading(operator.name)
         self.statusBar().showMessage(f"Preparing {operator.name} preview...")
-        self.export_process.start(
-            worker_executable(),
-            worker_arguments(preview_worker, [str(game), f"{operator.uid:016X}"])
-        )
+        self.export_process.start_worker(preview_worker,  [game, f"{operator.uid:016X}"])
 
-    def read_preview_output(self):
-        if self.export_process is None:
-            return
-        self.preview_output += self.read_export_output()
+    def read_preview_output(self, text):
+        self.preview_output += text
+        self.append_process_output(text)
 
     @staticmethod
     def _preview_manifest_path(output: str) -> str:
@@ -982,8 +920,6 @@ class MainWindow(QMainWindow):
         if self.export_process is None:
             return
 
-        self.read_preview_output()
-        self.preview_output += self.export_decoder.decode(b"", final=True)
         if exit_status != QProcess.ExitStatus.NormalExit or exit_code != 0:
             self.finish_export(False, "Preview preparation failed, see log.")
             return

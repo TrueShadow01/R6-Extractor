@@ -1,11 +1,9 @@
 """Gallery capture and manual review actions for developer mode"""
 
-import codecs
-
 from PySide6.QtCore import QProcess, Qt, QUrl
 from PySide6.QtGui import QDesktopServices
 
-from app_runtime import application_directory, worker_arguments, worker_executable
+from app_runtime import application_directory
 
 class GalleryActions:
     def __init__(self, audit, menu):
@@ -41,18 +39,7 @@ class GalleryActions:
             return
 
         w = self.window
-        process = QProcess(w)
-        self.process = process
-        w.export_process = process
-        w.export_decoder = codecs.getincrementaldecoder("utf-8")("replace")
-
-        process.setWorkingDirectory(str(application_directory()))
-        process.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
-        process.readyReadStandardOutput.connect(w.read_export_output)
-        process.finished.connect(self.finished)
-        process.errorOccurred.connect(self.failed_to_start)
-
-        w.set_export_busy(True)
+        self.process = w.prepare_process(self.finished, application_directory(), failed=self.failed_to_start)
         self.audit.selected.setEnabled(False)
         self.audit.all.setEnabled(False)
         self.generate.setEnabled(False)
@@ -60,21 +47,15 @@ class GalleryActions:
 
         w.log.appendPlainText("Generating gallery. Close the capture window to stop.")
         w.statusBar().showMessage("Capturing audit thumbnails...")
-        process.start(worker_executable(), worker_arguments("audit-gallery", [str(report)]))
+        self.process.start_worker("audit-gallery", [report])
 
-    def failed_to_start(self, error):
-        if self.process is not None and error == QProcess.ProcessError.FailedToStart:
-            self.finish(False, "Capture could not start: " + self.process.errorString())
+    def failed_to_start(self, message):
+        if self.process is not None:
+            self.finish(False, "Capture could not start: " + message)
 
     def finished(self, code, status):
         if self.process is None:
             return
-
-        w = self.window
-        w.read_export_output()
-        tail = w.export_decoder.decode(b"", final=True)
-        if tail:
-            w.log.insertPlainText(tail)
 
         if status != QProcess.ExitStatus.NormalExit:
             self.finish(False, "Capture worker crashed. See log.")
