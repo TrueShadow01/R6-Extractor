@@ -64,14 +64,14 @@ function frameModel() {
         return;
     }
 
-    const sqhere = bounds.getBoundingSphere(new THREE.Sphere());
-    const radius = Math.max(sqhere.radius, 0.01);
+    const sphere = bounds.getBoundingSphere(new THREE.Sphere());
+    const radius = Math.max(sphere.radius, 0.01);
     const vertical = THREE.MathUtils.degToRad(camera.fov / 2);
     const horizontal = Math.atan(Math.tan(vertical) * camera.aspect);
     const distance = radius / Math.sin(Math.min(vertical, horizontal)) * 1.15;
 
-    controls.target.copy(sqhere.center);
-    camera.position.copy(sqhere.center).add(new THREE.Vector3(0.2, 0.08, 1).normalize().multiplyScalar(distance));
+    controls.target.copy(sphere.center);
+    camera.position.copy(sphere.center).add(new THREE.Vector3(0.2, 0.08, 1).normalize().multiplyScalar(distance));
     camera.near = Math.max(radius / 1000, 0.0001);
     camera.far = distance + radius * 100;
     camera.updateProjectionMatrix();

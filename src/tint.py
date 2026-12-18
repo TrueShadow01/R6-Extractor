@@ -161,7 +161,7 @@ def bake_tinted_material(slot, output_directory):
         # Always use original albedo when upgrading older ela bake
         textures = dict(slot.shader_textures)
         source_name = textures.get("SourceAlbedo", slot.diffuse)
-        old_markers = {"ExperimentalElaCapTintV1", "ExperimenalElaCapTintV1"} # 2nd value is a typo which I introduced with the ela cap fix
+        old_markers = {"ExperimentalElaCapTintV1", "ExperimenalElaCapTintV1"} # Accept both spellings used by previous Ela tint exports
         if old_markers.intersection(uniforms) and "SourceAlbedo" not in textures:
             raise ValueError("The previous Ela bake has no SourceAlbedo. Re-export it.")
 

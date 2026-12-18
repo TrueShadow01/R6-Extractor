@@ -229,7 +229,7 @@ def merge_skeleton_graphs(graphs):
 
         while merged[root] is not None:
             if root in seen or merged[root] not in merged:
-                raise ValueError("Invalid merged skeletong ancestry")
+                raise ValueError("Invalid merged skeleton ancestry")
             seen.add(root)
             root = merged[root]
 
@@ -267,7 +267,7 @@ def read_model_skeletons(payload):
         for geometry, binding in bindings.items()
     }
 
-def apply_skeleton_hierachy(document, skeletons):
+def apply_skeleton_hierarchy(document, skeletons):
     if not skeletons:
         return
 

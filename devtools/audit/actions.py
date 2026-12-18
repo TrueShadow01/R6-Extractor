@@ -118,7 +118,7 @@ class AuditActions:
             w.log.insertPlainText(tail)
 
         if exit_status != QProcess.ExitStatus.NormalExit:
-            self.finish(False, "Audti worker crashed. See log.")
+            self.finish(False, "Audit worker crashed. See log.")
             return
 
         try:

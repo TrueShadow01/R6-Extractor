@@ -1187,9 +1187,9 @@ def write_gltf(model_uid: int, parts: Iterable[MeshPartLike], output_directory: 
         document["images"] = images
         document["textures"] = textures
 
-    from src.skeleton import apply_skeleton_hierachy
+    from src.skeleton import apply_skeleton_hierarchy
 
-    apply_skeleton_hierachy(document, skeletons)
+    apply_skeleton_hierarchy(document, skeletons)
 
     if model_uid == 0x614D71100B:
         scene = document["scenes"][document["scene"]]
