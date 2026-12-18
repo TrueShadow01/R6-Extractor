@@ -18,14 +18,6 @@ class EliteOutfit:
         """Stable selection ID for preview cache and completed exports"""
         return self.body.item_uid
 
-    @property
-    def body_item_uid(self) -> int:
-        return self.body.item_uid
-
-    @property
-    def head_item_uid(self) -> int:
-        return self.head.item_uid
-
 def _elite_part(item_uid, appearance):
     data = appearance.data
     if data[29:34] != bytes.fromhex("d561d22f01") or data[74:79] != b"\x03" * 5:

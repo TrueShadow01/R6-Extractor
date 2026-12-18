@@ -6,7 +6,6 @@ from dataclasses import dataclass
 
 COMPILED_MESH = struct.pack("<I", 0xFC9E1595)
 FLOAT_VERT_LENS = (0x24, 0x28, 0x2C) # float 32 position layouts
-PACKED_VERT_LENS = (0x18, 0x1C) # int16 + scale packed positions
 
 # bytes before UV block (planar): position + normal + tangent + binormal (+ color)
 _PRE_UV = {0x24: 24, 0x28: 24, 0x2C: 24, 0x18: 20, 0x1C: 24}
@@ -235,7 +234,7 @@ def read_mesh_with_islands(payload):
         raise ValueError("Not a mesh payload")
     p = mPayload + 4
     f = struct.unpack("<20I", payload[p:p + 80])
-    vert_len, verts_len, face_len = f[3], f[4], f[5]
+    vert_len, verts_len = f[3], f[4]
     num_islands = f[15] # f[13]=numLods, f[15]=numIslands
     if vert_len not in _PRE_UV:
         raise ValueError(f"Unsupported vertLen 0x{vert_len:X}")

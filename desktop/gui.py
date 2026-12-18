@@ -159,7 +159,7 @@ class MainWindow(QMainWindow):
         self.load.clicked.connect(self.load_registry)
         self.preview_button = QPushButton("Load Preview")
         self.preview_button.clicked.connect(self.load_preview)
-        self.export_button = QPushButton("Export selected Operator")
+        self.export_button = QPushButton("Export")
         self.export_button.clicked.connect(self.export_selected)
         self.open_button = QPushButton("Open in Blender")
         self.open_button.clicked.connect(self.open_in_blender)
@@ -586,10 +586,6 @@ class MainWindow(QMainWindow):
         if not folder:
             return
         self.settings.setValue("export_directory", folder)
-
-        export_name = operator.name
-        if isinstance(operator, EliteOutfit):
-            export_name = f"{self.operators.currentItem().text()} - {operator.name}"
 
         folder_name = "".join(
             "_" if character in '<>:"/\\|?*' or ord(character) < 32 else character
@@ -1140,7 +1136,6 @@ def apply_modern_theme(app, window):
     app.setPalette(palette)
 
     window.preview_button.setObjectName("primaryAction")
-    window.export_button.setText("Export")
     window.search.setClearButtonEnabled(True)
     window.operators.setSpacing(2)
     window.log.setObjectName("activityLog")

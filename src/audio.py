@@ -34,16 +34,6 @@ def _wem_ranges(data):
                 break
             cursor = chunk_end + (size & 1)
 
-def extract_wems(data, out_dir, prefix="sound"):
-    folder = Path(out_dir)
-    folder.mkdir(parents=True, exist_ok=True)
-    paths = []
-    for start, end in _wem_ranges(data):
-        path = folder / f"{prefix}_{start:X}.wem"
-        path.write_bytes(data[start:end])
-        paths.append(str(path))
-    return paths
-
 def _decoder():
     bundled = (
         Path(__file__).resolve().parents[1]

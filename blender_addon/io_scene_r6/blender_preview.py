@@ -1278,8 +1278,6 @@ def main() -> None:
 
 def apply_experimental_hair(material, principled, extras, gltf_path):
     """Approximate two hair lobes. The source field mapping is experimental"""
-    import math
-
     if extras.get("siegeShaderUid") not in ("000000003051C028", "00000055B93242F6") or principled is None:
         return False
 
