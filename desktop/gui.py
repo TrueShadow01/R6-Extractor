@@ -8,16 +8,17 @@ from pathlib import Path
 from PySide6.QtCore import Qt, QProcess, QSettings
 from PySide6.QtGui import QTextCursor, QIcon
 from PySide6.QtWidgets import (
-    QApplication, QFileDialog, QLabel, QLineEdit, QListWidget,
-    QListWidgetItem, QMainWindow, QPlainTextEdit, QPushButton,
-    QHBoxLayout, QVBoxLayout, QSplitter, QTabWidget, QWidget,
-    QCheckBox, QMessageBox, QComboBox, QInputDialog
+    QApplication, QFileDialog, QLabel, QLineEdit, QMainWindow,
+    QPlainTextEdit, QPushButton, QHBoxLayout, QVBoxLayout,
+    QSplitter, QTabWidget, QWidget, QCheckBox,
+    QMessageBox, QInputDialog
 )
 
 from src.elite_skins import EliteOutfit
 from src.model import operator_model_jobs
-from src.environment import ENVIRONMENT_GROUPS, EnvironmentAsset
-from src.gadgets import Gadget, GADGETS, validate_gadget
+from src.environment import EnvironmentAsset
+from src.gadgets import Gadget, validate_gadget
+from desktop.asset_browser import AssetBrowser
 from src import game_paths
 from desktop.audio_tab import AudioTab
 from desktop.preview_widget import PreviewWidget
@@ -58,7 +59,6 @@ class MainWindow(QMainWindow):
         self.worker = None
         self.preview_job_lease = None
         self.export_process = None
-        self.elites_by_operator = {}
         self.registry_game_path = None
         self.complete_exports = self.load_completed_exports()
         self.blender_path = Path(r"C:\Program Files\Blender Foundation\Blender 4.5\blender.exe")
@@ -78,7 +78,8 @@ class MainWindow(QMainWindow):
 
         self._add_blender_options(toolbar, layout)
 
-        self.asset_tabs = self._build_asset_tabs()
+        self.asset_tabs = AssetBrowser()
+        self.asset_tabs.asset_changed.connect(self.show_asset)
 
         self.preview = PreviewWidget(self)
         QApplication.instance().aboutToQuit.connect(self.preview.shutdown)
@@ -259,51 +260,6 @@ class MainWindow(QMainWindow):
         self.ik_checkbox.toggled.connect(update_label)
         self.portable_checkbox.toggled.connect(update_label)
 
-    def _build_asset_tabs(self) -> QTabWidget:
-        operator_page = QWidget()
-        operator_layout = QVBoxLayout(operator_page)
-
-        self.search = QLineEdit()
-        self.search.setClearButtonEnabled(True)
-        self.search.setPlaceholderText("Search operators...")
-        self.search.textChanged.connect(self.filter_operators)
-        operator_layout.addWidget(self.search)
-
-        self.operators = QListWidget()
-        self.operators.setSpacing(2)
-        self.operators.currentItemChanged.connect(self.show_operator)
-        operator_layout.addWidget(self.operators)
-
-        operator_layout.addWidget(QLabel("Model"))
-        self.asset_selector = QComboBox()
-        self.asset_selector.setObjectName("inspectorLayers")
-        self.asset_selector.addItem("Default Outfit", None)
-        self.asset_selector.setToolTip("Choose the Default Outfit, an Elite outfit or a Gadget.")
-        self.asset_selector.currentIndexChanged.connect(self.show_asset)
-        operator_layout.addWidget(self.asset_selector)
-
-        self.environment_list = QListWidget()
-        for title, assets in ENVIRONMENT_GROUPS.items():
-            heading = QListWidgetItem(title)
-            heading.setFlags(Qt.ItemFlag.NoItemFlags)
-            font = heading.font()
-            font.setBold(True)
-            heading.setFont(font)
-            self.environment_list.addItem(heading)
-
-            for asset in assets:
-                row = QListWidgetItem(asset.name)
-                row.setData(Qt.ItemDataRole.UserRole, asset)
-                self.environment_list.addItem(row)
-
-        self.environment_list.setCurrentRow(1)
-        tabs = QTabWidget()
-        tabs.addTab(operator_page, "Operators")
-        tabs.addTab(self.environment_list, "Environment")
-        self.environment_list.currentRowChanged.connect(self.show_asset)
-        tabs.currentChanged.connect(self.show_asset)
-        return tabs
-
     def _build_inspector_tabs(self) -> QTabWidget:
         self.details = QPlainTextEdit()
         self.details.setReadOnly(True)
@@ -382,20 +338,11 @@ class MainWindow(QMainWindow):
         self.worker.start()
 
     def registry_loaded(self, operators, outfits, warning):
-        self.elites_by_operator = {}
-        for outfit in outfits:
-            self.elites_by_operator.setdefault(outfit.operator_uid, []).append(outfit)
         if warning:
             self.log.appendPlainText(warning)
 
         self.registry_game_path = Path(self.game_path.text().strip()).resolve()
-        self.operators.clear()
-        for operator in sorted(operators, key=lambda item: item.name.casefold()):
-            item = QListWidgetItem(operator.name)
-            item.setData(Qt.ItemDataRole.UserRole, operator)
-            self.operators.addItem(item)
-
-        self.filter_operators(self.search.text())
+        self.asset_tabs.set_registry(operators, outfits)
         message = f"Loaded {len(operators)} operators and {len(outfits)} Elite outfits."
         self.log.appendPlainText(message)
         self.statusBar().showMessage(message)
@@ -423,44 +370,10 @@ class MainWindow(QMainWindow):
         self.log_toggle.setChecked(True)
         self.statusBar().showMessage("Operation failed, see log.")
 
-    def filter_operators(self, text):
-        query = text.strip().casefold()
-        for index in range(self.operators.count()):
-            item = self.operators.item(index)
-            item.setHidden(query not in item.text().casefold())
-
     def selected_asset(self):
-        if self.asset_tabs.currentWidget() is self.audio_tab:
-            return None
+        return self.asset_tabs.selected_asset()
 
-        if self.asset_tabs.currentWidget() is self.environment_list:
-            item = self.environment_list.currentItem()
-            return item.data(Qt.ItemDataRole.UserRole) if item else None
-
-        item = self.operators.currentItem()
-        if item is None:
-            return None
-        return self.asset_selector.currentData() or item.data(Qt.ItemDataRole.UserRole)
-
-    def show_operator(self, item, previous=None):
-        self.asset_selector.blockSignals(True)
-        try:
-            self.asset_selector.clear()
-            self.asset_selector.addItem("Default Outfit", None)
-
-            if item is not None:
-                operator = item.data(Qt.ItemDataRole.UserRole)
-                for outfit in self.elites_by_operator.get(operator.uid, ()):
-                    self.asset_selector.addItem(f"Elite - {outfit.name}", outfit)
-                for gadget in GADGETS:
-                    if gadget.operator_uid == operator.uid:
-                        self.asset_selector.addItem(gadget.name, gadget)
-        finally:
-            self.asset_selector.blockSignals(False)
-
-        self.show_asset()
-
-    def show_asset(self, index=None):
+    def show_asset(self):
         if self.asset_tabs.currentWidget() is self.audio_tab:
             return
 
@@ -517,7 +430,7 @@ class MainWindow(QMainWindow):
             return None
 
         game = Path(self.game_path.text().strip()).resolve()
-        if self.asset_tabs.currentWidget() is not self.environment_list and game != self.registry_game_path:
+        if not self.asset_tabs.is_environment() and game != self.registry_game_path:
             self.report_error("Reload Operators after changing the Game Folder.")
             return None
 
@@ -601,9 +514,9 @@ class MainWindow(QMainWindow):
         for widget in (
             self.export_button, self.install_button, self.open_button,
             self.index_button, self.load, self.browse, self.game_path,
-            self.operators, self.search, self.preview_button,
-            self.blender_edit, self.blender_browse, self.ik_checkbox,
-            self.portable_checkbox, self.clear_cache_button, self.asset_tabs
+            self.preview_button, self.blender_edit, self.blender_browse,
+            self.ik_checkbox, self.portable_checkbox, self.clear_cache_button,
+            self.asset_tabs
         ):
             widget.setEnabled(not busy)
 
@@ -678,7 +591,7 @@ class MainWindow(QMainWindow):
             return
 
         self.export_jobs = []
-        self.prepare_process(self.blender_version_finished, script.parent)
+        self.prepare_process(self.blender_install_finished, script.parent)
         self.log.appendPlainText(f"Checking and installing into {blender}")
         self.statusBar().showMessage("Installing Blender 4.5 add-on...")
         self.export_process.start_worker("install", [blender])

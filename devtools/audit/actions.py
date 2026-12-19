@@ -3,7 +3,7 @@
 import json
 from pathlib import Path
 
-from PySide6.QtCore import QProcess, Qt
+from PySide6.QtCore import QProcess
 
 from app_runtime import application_directory
 
@@ -43,14 +43,10 @@ class AuditActions:
 
         arguments = [str(game)]
         if not all_operators:
-            if w.asset_tabs.currentWidget() is w.environment_list:
+            operator = w.asset_tabs.selected_operator()
+            if operator is None:
                 w.report_error("Select an operator in the Operators tab first")
                 return
-            item = w.operators.currentItem()
-            if item is None:
-                w.report_error("Select an operator first")
-                return
-            operator = item.data(Qt.ItemDataRole.UserRole)
             arguments += ["--operators", operator.name]
 
         report_path = self.folder / "audit.json"
