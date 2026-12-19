@@ -1,7 +1,7 @@
 """Search, preview and export the installed audio library"""
 
 import json
-
+import re
 from pathlib import Path
 from uuid import uuid4
 
@@ -120,12 +120,12 @@ class AudioTab(QWidget):
         self.unload()
         super().hideEvent(event)
 
-    def refresh(self):
+    def refresh(self, *, indexed_signature=None):
         if not self.isVisible() or self.job is not None:
             return
 
         game = Path(self.game_edit.text().strip()).resolve()
-        archives, _, signature = inventory(game)
+        archives, stamps, signature = inventory(game)
         if self.signature == signature:
             return
 
@@ -133,25 +133,36 @@ class AudioTab(QWidget):
         self.game = game
         self.signature = None
         self.rows = []
+        self.stamps = {}
         self.model.setStringList([])
         if not archives or not (game / game_paths.REGISTRY_ARCHIVE).is_file():
             self.status.setText("Choose the Siege installation folder in Settings.")
             return
 
         try:
-            saved, stamps, rows = json.loads(self.cache.read_text(encoding="utf-8"))
-        except (OSError, ValueError, TypeError):
-            saved = None
+            saved, _, rows = json.loads(self.cache.read_text(encoding="utf-8"))
+            if saved != signature or not isinstance(rows, list):
+                raise ValueError("Invalid or outdated audio catalog")
 
-        if saved == signature:
-            self.signature, self.stamps, self.rows = saved, stamps, rows
-            self.model.setStringList([
-                f"{label or 'Unnamed sound'} - {key} - {archive}"
-                for archive, key, size, label in rows
-            ])
-            self.status.setText(f"{len(rows):,} sounds. Double-click to listen.")
-        else:
-            self.start("index", self.cache, self.refresh)
+            names = {path.name for path in archives}
+            labels = []
+            for row in rows:
+                if not isinstance(row, list) or len(row) != 4:
+                    raise ValueError("Invalid audio row")
+                archive, key, size, label = row
+                if not isinstance(archive, str) or archive not in names or not isinstance(key, str) or not re.fullmatch(r"[0-9A-Fa-f]{16}(?:_[0-9A-Fa-f]{1,16})?", key) or type(size) is not int or size < 12 or not isinstance(label, str):
+                    raise ValueError("Invalid audio entry")
+                labels.append(f"{label or 'Unnamed sound'} - {key} - {archive}")
+        except (OSError, ValueError, TypeError) as error:
+            if indexed_signature == signature:
+                self.status.setText(f"Cannot load the rebuilt audio catalog: {error}")
+            else:
+                self.start("index", self.cache, lambda: self.refresh(indexed_signature=signature))
+            return
+
+        self.signature, self.stamps, self.rows = signature, stamps, rows
+        self.model.setStringList(labels)
+        self.status.setText(f"{len(rows):,} sounds. Double-click to listen.")
 
     def start(self, action, argument, on_success):
         process = WorkerProcess(self)

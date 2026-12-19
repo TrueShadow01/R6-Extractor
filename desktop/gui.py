@@ -292,16 +292,8 @@ class MainWindow(QMainWindow):
             self.report_error(f"Archive not found: {archive}")
             return
 
-        self.load.setEnabled(False)
-        self.browse.setEnabled(False)
-        self.game_path.setEnabled(False)
-        self.export_button.setEnabled(False)
-        self.install_button.setEnabled(False)
-        self.open_button.setEnabled(False)
-        self.index_button.setEnabled(False)
-        self.asset_tabs.setEnabled(False)
+        self.set_export_busy(True)
         self.statusBar().showMessage("Reading operator registry...")
-        self.preview_button.setEnabled(False)
         self.log.appendPlainText(f"Reading {archive}")
 
         self.worker = RegistryLoader(archive, self)
@@ -325,15 +317,7 @@ class MainWindow(QMainWindow):
         self.worker = None
         worker.deleteLater()
 
-        self.load.setEnabled(True)
-        self.browse.setEnabled(True)
-        self.game_path.setEnabled(True)
-        self.export_button.setEnabled(True)
-        self.install_button.setEnabled(True)
-        self.open_button.setEnabled(True)
-        self.index_button.setEnabled(True)
-        self.preview_button.setEnabled(True)
-        self.asset_tabs.setEnabled(True)
+        self.set_export_busy(False)
 
         if self.close_requested:
             self.close()

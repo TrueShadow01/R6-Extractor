@@ -306,7 +306,15 @@ class PreviewWidget(QWidget):
             </html>
         """)
 
+    def _release_preview(self):
+        self.manifest = None
+        self.model_root = None
+        if self.cache_lease is not None:
+            self.cache_lease.close()
+            self.cache_lease = None
+
     def show_state(self, title, message, *, loading=False):
+        self._release_preview()
         self.preparing = loading
         self.label.hide()
         progress = '<progress aria-label="Preparing preview"></progress>' if loading else ""
@@ -440,7 +448,7 @@ class PreviewWidget(QWidget):
         try:
             signature = self.viewer_signature()
         except OSError:
-            return # An editor my briefly remove the file while saving
+            return # An editor may briefly remove the file while saving
 
         if signature != self.observed_signature:
             self.observed_signature = signature
@@ -475,6 +483,4 @@ class PreviewWidget(QWidget):
     def shutdown(self):
         self.server.shutdown()
         self.server.server_close()
-        if self.cache_lease is not None:
-            self.cache_lease.close()
-            self.cache_lease = None
+        self._release_preview()
