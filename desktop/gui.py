@@ -1,11 +1,10 @@
 """Browse, preview and export Siege models and audio in the desktop app"""
 
 import sys
-import json
 import sqlite3
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QProcess, QSettings
+from PySide6.QtCore import Qt, QProcess
 from PySide6.QtGui import QTextCursor, QIcon
 from PySide6.QtWidgets import (
     QApplication, QFileDialog, QLabel, QLineEdit, QMainWindow,
@@ -28,6 +27,7 @@ from desktop.theme import STYLE_NAME, apply_modern_theme
 from desktop.workers import CacheCleaner, RegistryLoader
 from desktop.processes import WorkerProcess
 from desktop.blender_integration import DEFAULT_BLENDER, BlenderIntegration
+from desktop.settings import DesktopSettings
 from app_runtime import application_directory, resource_directory
 
 class LogOutput(QPlainTextEdit):
@@ -52,13 +52,12 @@ class MainWindow(QMainWindow):
         super().__init__()
         audio_menu = self.menuBar().addMenu("Audio")
         audio_menu.addAction("Extract from archive...", self.extract_audio)
-        self.settings = QSettings("R6ForgeExtractor", "Desktop")
+        self.settings = DesktopSettings()
         self.worker = None
         self.preview_job_lease = None
         self.export_process = None
         self.model_export = None
         self.registry_game_path = None
-        self.complete_exports = self.load_completed_exports()
         self.blender = BlenderIntegration(self)
         self.close_requested = False
         self.setWindowTitle("R6 Forge Extractor - 1.2.3")
@@ -91,7 +90,7 @@ class MainWindow(QMainWindow):
         panels.setSizes([230, 650, 340])
         layout.addWidget(panels, 1)
 
-        self.audio_tab = AudioTab(self.game_path)
+        self.audio_tab = AudioTab(self.game_path, self.settings)
         self.asset_tabs.addTab(self.audio_tab, "Audio")
 
         def switch_workspace():
@@ -146,16 +145,10 @@ class MainWindow(QMainWindow):
         settings_layout = QVBoxLayout(self.settings_panel)
         settings_layout.setContentsMargins(0, 8, 0, 8)
 
-        try:
-            from config import GAME_DIR
-            default_game = str(GAME_DIR)
-        except ImportError:
-            default_game = ""
-
         self.game_path = QLineEdit()
         self.game_path.setPlaceholderText("Rainbow Six Siege Installation Folder")
-        self.game_path.setText(self.settings.value("game_directory", default_game, type=str))
-        self.game_path.textChanged.connect(lambda text: self.settings.setValue("game_directory", text.strip()))
+        self.game_path.setText(self.settings.game_directory())
+        self.game_path.textChanged.connect(self.settings.set_game_directory)
 
         self.browse = QPushButton("Browse...")
         self.browse.clicked.connect(self.choose_folder)
@@ -168,8 +161,8 @@ class MainWindow(QMainWindow):
 
         self.blender_edit = QLineEdit()
         self.blender_edit.setPlaceholderText("Path to Blender 4.5 blender.exe")
-        self.blender_edit.setText(self.settings.value("blender_executable", str(DEFAULT_BLENDER)))
-        self.blender_edit.textChanged.connect(lambda text: self.settings.setValue("blender_executable", text.strip()))
+        self.blender_edit.setText(self.settings.blender_executable(DEFAULT_BLENDER))
+        self.blender_edit.textChanged.connect(self.settings.set_blender_executable)
 
         self.blender_browse = QPushButton("Browse...")
         self.blender_browse.clicked.connect(self.blender.choose_executable)
@@ -430,11 +423,11 @@ class MainWindow(QMainWindow):
             self.report_error(str(error))
             return
 
-        folder = QFileDialog.getExistingDirectory(self, "Choose export destination", self.settings.value("export_directory", str(export.project / "output"), type=str))
+        folder = QFileDialog.getExistingDirectory(self, "Choose export destination", self.settings.model_export_directory())
         if not folder:
             return
 
-        self.settings.setValue("export_directory", folder)
+        self.settings.set_model_export_directory(folder)
         self.model_export = export
         export.start(Path(folder))
 
@@ -489,30 +482,6 @@ class MainWindow(QMainWindow):
 
         if self.close_requested:
             self.close()
-
-    def load_completed_exports(self):
-        exports = {}
-        for key in self.settings.allKeys():
-            if not key.startswith("exports/"):
-                continue
-            try:
-                uid = int(key.removeprefix("exports/"), 16)
-                values = json.loads(self.settings.value(key, "", type=str))
-                if not isinstance(values, list) or not values:
-                    continue
-                if not all(isinstance(value, str) for value in values):
-                    continue
-                paths = tuple(Path(value) for value in values)
-                if not all(path.is_absolute() and path.suffix.lower() == ".gltf" for path in paths):
-                    continue
-                exports[uid] = paths
-            except (ValueError, TypeError):
-                continue
-        return exports
-
-    def save_completed_export(self, uid, models):
-        self.settings.setValue(f"exports/{uid:016X}", json.dumps([str(path.resolve()) for path in models]))
-        self.settings.sync()
 
     def extract_audio(self):
         if self.worker is not None or self.export_process is not None:
@@ -658,7 +627,7 @@ class MainWindow(QMainWindow):
         if self.close_requested or self.worker is not None or self.export_process is not None:
             return
 
-        protected = [path for models in self.load_completed_exports().values() for path in models]
+        protected = self.settings.protected_models()
         protected.extend(self.blender.last_models)
 
         worker = CacheCleaner(

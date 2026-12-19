@@ -93,7 +93,7 @@ class BlenderIntegration:
             w.report_error("Select a model first.")
             return
 
-        models = w.complete_exports.get(asset.uid)
+        models = w.settings.completed_export(asset.uid)
         if not models:
             w.report_error("Export the selected model successfully first.")
             return

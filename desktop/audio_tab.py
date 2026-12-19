@@ -19,9 +19,10 @@ from src.audio_library import inventory
 from src import game_paths
 
 class AudioTab(QWidget):
-    def __init__(self, game_edit):
+    def __init__(self, game_edit, settings):
         super().__init__()
         self.game_edit = game_edit
+        self.settings = settings
         self.cache = application_directory() / "output" / "audio-library.json"
         self.temp = QTemporaryDir()
         if not self.temp.isValid():
@@ -240,8 +241,9 @@ class AudioTab(QWidget):
             return
 
         rows = [self.rows[self.proxy.mapToSource(index).row()] for index in selected]
-        folder = QFileDialog.getExistingDirectory(self, "Export selected sounds")
+        folder = QFileDialog.getExistingDirectory(self, "Export selected sounds", self.settings.audio_export_directory())
         if folder:
+            self.settings.set_audio_export_directory(folder)
             mode = self.format.currentText().lower()
             self.submit(mode, folder, rows, lambda: self.status.setText(
                 f"Exported {len(rows)} {mode.upper()} file(s) to {folder}"

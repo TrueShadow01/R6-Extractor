@@ -51,9 +51,7 @@ class ModelExport:
         self.index = 0
 
         # A partial overwrite must not be offered as a completed export
-        w.complete_exports.pop(self.asset.uid, None)
-        w.settings.remove(f"exports/{self.asset.uid:016X}")
-        w.settings.sync()
+        w.settings.clear_completed_export(self.asset.uid)
 
         w.log.appendPlainText(f"Exporting {self.asset.name} to {self.directory}")
         w.prepare_process(self._part_finished, self.project)
@@ -84,6 +82,5 @@ class ModelExport:
             self._start_part()
             return
 
-        w.complete_exports[self.asset.uid] = self.models
-        w.save_completed_export(self.asset.uid, self.models)
+        w.settings.save_completed_export(self.asset.uid, self.models)
         w.finish_export(True, f"Export complete: {self.directory}")
