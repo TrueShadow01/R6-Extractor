@@ -1,7 +1,6 @@
 """Browse, preview and export Siege models and audio in the desktop app"""
 
 import sys
-import re
 import json
 import sqlite3
 from pathlib import Path
@@ -28,11 +27,8 @@ from desktop.material_inspector import MaterialInspector
 from desktop.theme import STYLE_NAME, apply_modern_theme
 from desktop.workers import CacheCleaner, RegistryLoader
 from desktop.processes import WorkerProcess
-from app_runtime import (
-    application_directory,
-    resource_directory,
-    external_program_environment
-)
+from desktop.blender_integration import DEFAULT_BLENDER, BlenderIntegration
+from app_runtime import application_directory, resource_directory
 
 class LogOutput(QPlainTextEdit):
     def appendPlainText(self, text):
@@ -63,7 +59,7 @@ class MainWindow(QMainWindow):
         self.model_export = None
         self.registry_game_path = None
         self.complete_exports = self.load_completed_exports()
-        self.blender_path = Path(r"C:\Program Files\Blender Foundation\Blender 4.5\blender.exe")
+        self.blender = BlenderIntegration(self)
         self.close_requested = False
         self.setWindowTitle("R6 Forge Extractor - 1.2.3")
         self.resize(1250, 780)
@@ -130,7 +126,7 @@ class MainWindow(QMainWindow):
         self.export_button = QPushButton("Export")
         self.export_button.clicked.connect(self.export_selected)
         self.open_button = QPushButton("Open in Blender")
-        self.open_button.clicked.connect(self.open_in_blender)
+        self.open_button.clicked.connect(self.blender.open_model)
 
         self.settings_button = QPushButton("Settings")
         self.settings_button.setCheckable(True)
@@ -172,11 +168,11 @@ class MainWindow(QMainWindow):
 
         self.blender_edit = QLineEdit()
         self.blender_edit.setPlaceholderText("Path to Blender 4.5 blender.exe")
-        self.blender_edit.setText(self.settings.value("blender_executable", str(self.blender_path)))
+        self.blender_edit.setText(self.settings.value("blender_executable", str(DEFAULT_BLENDER)))
         self.blender_edit.textChanged.connect(lambda text: self.settings.setValue("blender_executable", text.strip()))
 
         self.blender_browse = QPushButton("Browse...")
-        self.blender_browse.clicked.connect(self.choose_blender)
+        self.blender_browse.clicked.connect(self.blender.choose_executable)
 
         blender_row = QHBoxLayout()
         blender_row.addWidget(QLabel("Blender 4.5"))
@@ -187,7 +183,7 @@ class MainWindow(QMainWindow):
         self.index_button = QPushButton("Build / Update Asset Index")
         self.index_button.clicked.connect(self.build_asset_index)
         self.install_button = QPushButton("Install Blender 4.5 Add-On")
-        self.install_button.clicked.connect(self.install_blender_addon)
+        self.install_button.clicked.connect(self.blender.install_addon)
         self.clear_cache_button = QPushButton("Clear Preview Cache")
         self.clear_cache_button.clicked.connect(self.clear_preview_cache)
 
@@ -288,24 +284,6 @@ class MainWindow(QMainWindow):
         self.preview.material_bridge.material_selected.connect(show_material)
         self.preview.view.loadStarted.connect(self.material_details.clear)
         return inspector
-
-    def choose_blender(self):
-        filename, _ = QFileDialog.getOpenFileName(self, "Choose Blender 4.5", self.blender_edit.text().strip(), "Blender executable (blender.exe)")
-        if filename:
-            self.blender_edit.setText(filename)
-
-    def selected_blender(self):
-        value = self.blender_edit.text().strip()
-        if not value or not Path(value).is_file():
-            self.choose_blender()
-            value = self.blender_edit.text().strip()
-
-        if not value or not Path(value).is_file():
-            self.report_error("Choose an existing Blender 4.5 executable")
-            return None
-
-        self.blender_path = Path(value).resolve()
-        return self.blender_path
 
     def choose_folder(self):
         folder = QFileDialog.getExistingDirectory(self, "Choose Rainbow Six Siege Folder", self.game_path.text())
@@ -512,33 +490,6 @@ class MainWindow(QMainWindow):
         if self.close_requested:
             self.close()
 
-    def install_blender_addon(self):
-        if self.worker is not None or self.export_process is not None:
-            return
-
-        blender = self.selected_blender()
-        if blender is None:
-            return
-        self.blender_path = blender
-
-        script = resource_directory() / "blender" / "install_addon.py"
-        if not script.is_file():
-            self.report_error(f"Installer not found: {script}")
-            return
-
-        self.prepare_process(self.blender_install_finished, script.parent)
-        self.log.appendPlainText(f"Checking and installing into {blender}")
-        self.statusBar().showMessage("Installing Blender 4.5 add-on...")
-        self.export_process.start_worker("install", [blender])
-
-    def blender_install_finished(self, exit_code, exit_status):
-        if self.export_process is None:
-            return
-
-        success = exit_status == QProcess.ExitStatus.NormalExit and exit_code == 0
-        message = "R6 add-on installed and enabled in Blender 4.5" if success else f"Blender installation failed (exit {exit_code}), see log"
-        self.finish_export(success, message)
-
     def load_completed_exports(self):
         exports = {}
         for key in self.settings.allKeys():
@@ -562,86 +513,6 @@ class MainWindow(QMainWindow):
     def save_completed_export(self, uid, models):
         self.settings.setValue(f"exports/{uid:016X}", json.dumps([str(path.resolve()) for path in models]))
         self.settings.sync()
-
-    def open_in_blender(self):
-        if self.worker is not None or self.export_process is not None:
-            return
-
-        operator = self.selected_asset()
-        if operator is None:
-            self.report_error("Select a model first")
-            return
-        
-        models = self.complete_exports.get(operator.uid)
-        if not models or any(not path.is_file() for path in models):
-            self.report_error("Export the selected model successfully first.")
-            return
-
-        blender = self.selected_blender()
-        if blender is None:
-            return
-
-        script = resource_directory() / "blender" / "open_operator.py"
-        if not script.is_file():
-            self.report_error(f"Launch script not found: {script}")
-            return
-
-        self.blender_launch_save = None
-        if self.portable_checkbox.isChecked():
-            folder = models[0].parents[2]
-            filename, _ = QFileDialog.getSaveFileName(self, "Save portable Blender model", str(folder / f"{folder.name}.blend"), "Blender files (*.blend)", options=QFileDialog.Option.DontConfirmOverwrite)
-            if not filename:
-                return
-            if not filename.lower().endswith(".blend"):
-                filename += ".blend"
-            destination = Path(filename).expanduser().resolve()
-            if destination.exists():
-                if not destination.is_file():
-                    self.report_error("Choose a file, not a directory.")
-                    return
-                answer = QMessageBox.question(self, "Replace Blender File?", f"Replace the existing file?\n\n{destination}", QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No)
-                if answer != QMessageBox.StandardButton.Yes:
-                    return
-            self.blender_launch_save = str(destination)
-
-        self.blender_path = blender
-        self.blender_launch_script = script
-        self.blender_launch_models = models
-        self.blender_launch_gadget = isinstance(operator, (Gadget, EnvironmentAsset))
-        self.blender_launch_ik = self.ik_checkbox.isChecked() and not self.blender_launch_gadget
-        self.blender_version_output = ""
-        self.prepare_process(self.blender_version_finished, output=self.read_blender_version)
-        self.statusBar().showMessage("Checking Blender version...")
-        with external_program_environment():
-            self.export_process.start(str(blender), ["--version"])
-
-    def read_blender_version(self, text):
-        self.blender_version_output += text
-
-    def blender_version_finished(self, exit_code, exit_status):
-        if self.export_process is None:
-            return
-
-        output = self.blender_version_output
-        match = re.search(r"^Blender (\d+)\.(\d+)\.", output, re.MULTILINE)
-        valid = exit_status == QProcess.ExitStatus.NormalExit and exit_code == 0 and match is not None and match.groups() == ("4", "5")
-        if not valid:
-            self.finish_export(False, "Select Blender 4.5 to open this Model.")
-            return
-
-        arguments = [
-            "--factory-startup",
-            "--addons", "io_scene_r6",
-            "--python", str(self.blender_launch_script),
-            "--",
-            *(["--gadget"] if self.blender_launch_gadget else []),
-            *(["--experimental-ik"] if self.blender_launch_ik else []),
-            *(["--save-blend", self.blender_launch_save] if self.blender_launch_save else []),
-            *[str(path) for path in self.blender_launch_models],
-        ]
-        with external_program_environment():
-            started, _ = QProcess.startDetached(str(self.blender_path), arguments, str(self.blender_launch_script.parent))
-        self.finish_export(started, "Blender launched, check the new window for the imported operator." if started else "Could not launch Blender.")
 
     def extract_audio(self):
         if self.worker is not None or self.export_process is not None:
@@ -788,7 +659,7 @@ class MainWindow(QMainWindow):
             return
 
         protected = [path for models in self.load_completed_exports().values() for path in models]
-        protected.extend(getattr(self, "blender_launch_models", ()))
+        protected.extend(self.blender.last_models)
 
         worker = CacheCleaner(
             {
