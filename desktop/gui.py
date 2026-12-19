@@ -3,6 +3,7 @@
 import sys
 import re
 import json
+import sqlite3
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QProcess, QSettings
@@ -15,9 +16,9 @@ from PySide6.QtWidgets import (
 )
 
 from src.elite_skins import EliteOutfit
-from src.model import operator_model_jobs
+from desktop.model_export import ModelExport
 from src.environment import EnvironmentAsset
-from src.gadgets import Gadget, validate_gadget
+from src.gadgets import Gadget
 from desktop.asset_browser import AssetBrowser
 from src import game_paths
 from desktop.audio_tab import AudioTab
@@ -59,6 +60,7 @@ class MainWindow(QMainWindow):
         self.worker = None
         self.preview_job_lease = None
         self.export_process = None
+        self.model_export = None
         self.registry_game_path = None
         self.complete_exports = self.load_completed_exports()
         self.blender_path = Path(r"C:\Program Files\Blender Foundation\Blender 4.5\blender.exe")
@@ -443,63 +445,20 @@ class MainWindow(QMainWindow):
         selection = self._selected_asset_and_game()
         if selection is None:
             return
-        operator, game = selection
-
-        project = application_directory()
-        archive = game / game_paths.MESH_ARCHIVE
-        depgraph = game / game_paths.DEPGRAPH
-        database = project / game_paths.ASSET_DATABASE
-
-        for path in (archive, depgraph, database):
-            if not path.is_file():
-                self.report_error(f"Required file not found: {path}")
-                return
 
         try:
-            if isinstance(operator, Gadget):
-                validate_gadget(game, operator)
-            parts = operator_model_jobs(operator, database)
-        except (OSError, ValueError) as error:
+            export = ModelExport(self, *selection)
+        except (OSError, ValueError, sqlite3.Error) as error:
             self.report_error(str(error))
             return
 
-        folder = QFileDialog.getExistingDirectory(self, "Choose export destination", self.settings.value("export_directory", str(project / "output"), type=str),)
+        folder = QFileDialog.getExistingDirectory(self, "Choose export destination", self.settings.value("export_directory", str(export.project / "output"), type=str))
         if not folder:
             return
+
         self.settings.setValue("export_directory", folder)
-
-        folder_name = "".join(
-            "_" if character in '<>:"/\\|?*' or ord(character) < 32 else character
-            for character in operator.name
-        ).strip().rstrip(".")
-        if not folder_name:
-            self.report_error("Operator name cannot form an export folder.")
-            return
-        self.export_directory = Path(folder) / folder_name
-        self.export_jobs = [
-            (label, uid, self.export_directory / label / f"{uid:016X}")
-            for label, uid in parts
-        ]
-        self.export_operator_uid = operator.uid
-        self.complete_exports.pop(operator.uid, None)
-        self.settings.remove(f"exports/{operator.uid:016X}")
-        self.settings.sync()
-        self.export_model_files = tuple(
-            destination / f"{uid:016X}.gltf"
-            for _, uid, destination in self.export_jobs
-        )
-        self.export_total = len(self.export_jobs)
-        self.export_arguments = [
-            "model", str(archive),
-            "--depgraph", str(depgraph),
-            "--database", str(database)
-        ]
-        self.log.appendPlainText(
-            f"Exporting {operator.name} to {self.export_directory}"
-        )
-
-        self.prepare_process(self.export_part_finished, project)
-        self.start_export_part()
+        self.model_export = export
+        export.start(Path(folder))
 
     def prepare_process(self, finished, directory=None, *, output=None, failed=None):
         process = WorkerProcess(self, directory)
@@ -522,33 +481,10 @@ class MainWindow(QMainWindow):
 
         self.ik_checkbox.setEnabled(not busy and not isinstance(self.selected_asset(), (Gadget, EnvironmentAsset)))
 
-    def start_export_part(self):
-        label, uid, destination = self.export_jobs.pop(0)
-        number = self.export_total - len(self.export_jobs)
-        self.export_expected_files = destination / f"{uid:016X}.gltf"
-
-        self.statusBar().showMessage(f"Exporting {number}/{self.export_total}: {label} {uid:016X}")
-        self.export_process.start_worker("cli", self.export_arguments + ["--uid", f"{uid:016X}", "-o", destination])
-
     def append_process_output(self, text):
         self.log.moveCursor(QTextCursor.MoveOperation.End)
         self.log.insertPlainText(text)
         self.log.ensureCursorVisible()
-
-    def export_part_finished(self, exit_code, exit_status):
-        if self.export_process is None:
-            return
-
-        if exit_status != QProcess.ExitStatus.NormalExit or exit_code != 0:
-            self.finish_export(False, f"Exporter failed (exit {exit_code}), see log.")
-        elif not self.export_expected_files.is_file():
-            self.finish_export(False, "Exporter finished without the expected glTF.")
-        elif self.export_jobs:
-            self.start_export_part()
-        else:
-            self.complete_exports[self.export_operator_uid] = self.export_model_files
-            self.save_completed_export(self.export_operator_uid, self.export_model_files)
-            self.finish_export(True, f"Export complete: {self.export_directory}")
 
     def export_process_error(self, message):
         if self.export_process is not None:
@@ -561,7 +497,7 @@ class MainWindow(QMainWindow):
 
         process = self.export_process
         self.export_process = None
-        self.export_jobs = []
+        self.model_export = None
         process.deleteLater()
         self.set_export_busy(False)
 
@@ -590,7 +526,6 @@ class MainWindow(QMainWindow):
             self.report_error(f"Installer not found: {script}")
             return
 
-        self.export_jobs = []
         self.prepare_process(self.blender_install_finished, script.parent)
         self.log.appendPlainText(f"Checking and installing into {blender}")
         self.statusBar().showMessage("Installing Blender 4.5 add-on...")
@@ -767,7 +702,6 @@ class MainWindow(QMainWindow):
             return
 
         self.index_database = project / game_paths.ASSET_DATABASE
-        self.export_jobs = []
         self.prepare_process(self.asset_index_finished, project)
         self.log.appendPlainText(f"Building/updating asset index from {game}")
         self.statusBar().showMessage("Indexing game archives...")
@@ -800,7 +734,6 @@ class MainWindow(QMainWindow):
             return
 
         self.preview_output = ""
-        self.export_jobs = []
         self.prepare_process(self.preview_prepared, application_directory(), output=self.read_preview_output)
 
         if isinstance(operator, EnvironmentAsset):
