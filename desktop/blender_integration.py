@@ -16,7 +16,7 @@ DEFAULT_BLENDER = Path(r"C:\Program Files\Blender Foundation\Blender 4.5\blender
 class BlenderIntegration:
     def __init__(self, window):
         self.window = window
-        self.last_models = {}
+        self.last_models = ()
 
     def choose_executable(self):
         w = self.window
