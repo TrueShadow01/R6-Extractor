@@ -122,6 +122,36 @@
             #status[data-state="error"]::before {
                 content: "Preview could not load";
             }
+
+            .focus #toolbar {
+                left: auto;
+                right: 14px;
+                background: #19191b;
+                border: 0;
+            }
+
+            .focus #toolbar button {
+                background: #28282a;
+                border: 0;
+            }
+
+            .focuse #toolbar button:hover {
+                background: #454548;
+            }
+
+            .focus #status:not([data-state]) {
+                top: 16px;
+                bottom: auto;
+                max-width: calc(100% - 290px);
+                color: #242424;
+                background: transparent;
+                border: 0;
+                font-size: 15px;
+                font-weight: 600;
+                white-space: nowrap;
+                overflow: hidden;
+                text-overflow: ellipsis;
+            }
         </style>
         <script type="importmap">
             {

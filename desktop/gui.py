@@ -10,7 +10,8 @@ from PySide6.QtWidgets import (
     QApplication, QFileDialog, QLabel, QLineEdit, QMainWindow,
     QPlainTextEdit, QPushButton, QHBoxLayout, QVBoxLayout,
     QSplitter, QTabWidget, QWidget, QCheckBox,
-    QMessageBox, QInputDialog
+    QTabBar, QFrame, QSizePolicy, QMessageBox,
+    QInputDialog,
 )
 
 from src.elite_skins import EliteOutfit
@@ -50,8 +51,6 @@ class LogOutput(QPlainTextEdit):
 class MainWindow(QMainWindow):
     def __init__(self, *, developer_mode=False):
         super().__init__()
-        audio_menu = self.menuBar().addMenu("Audio")
-        audio_menu.addAction("Extract from archive...", self.extract_audio)
         self.settings = DesktopSettings()
         self.worker = None
         self.preview_job_lease = None
@@ -65,20 +64,44 @@ class MainWindow(QMainWindow):
 
         root = QWidget()
         layout = QVBoxLayout(root)
-        layout.setContentsMargins(16, 12, 16, 10)
-        layout.setSpacing(10)
+        layout.setContentsMargins(8, 6, 8, 4)
+        layout.setSpacing(6)
         self.setCentralWidget(root)
 
-        toolbar = self._build_toolbar()
-        layout.addLayout(toolbar)
+        header = self._build_toolbar()
+        layout.addLayout(header)
+
         self._add_settings_panel(layout)
 
-        self._add_blender_options(toolbar, layout)
+        dock = QFrame()
+        dock.setObjectName("focusDock")
+
+        actions = QHBoxLayout(dock)
+        actions.setContentsMargins(9, 8, 9, 8)
+        actions.setSpacing(5)
 
         self.asset_tabs = AssetBrowser()
         self.asset_tabs.asset_changed.connect(self.show_asset)
 
-        self.preview = PreviewWidget(self)
+        self.asset_tabs.operator_page.layout().insertWidget(0, self.load)
+        self.asset_tabs.tabBar().hide()
+
+        self.asset_tabs.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
+        self.asset_tabs.setMinimumWidth(220)
+
+        self.preview = PreviewWidget(self, focus=True)
+
+        actions.addWidget(self.asset_tabs.asset_selector)
+        actions.addWidget(self.preview_button)
+        actions.addWidget(self.open_button)
+
+        self._add_blender_options(actions, layout)
+
+        actions.addWidget(self.export_button)
+
+        self.preview.layout().addWidget(dock, 0, Qt.AlignmentFlag.AlignHCenter)
+        self.preview.layout().setContentsMargins(0, 0, 0, 12)
+
         QApplication.instance().aboutToQuit.connect(self.preview.shutdown)
 
         inspector = self._build_inspector_tabs()
@@ -87,25 +110,42 @@ class MainWindow(QMainWindow):
         panels.addWidget(self.asset_tabs)
         panels.addWidget(self.preview)
         panels.addWidget(inspector)
-        panels.setSizes([230, 650, 340])
+
+        panels.setChildrenCollapsible(False)
+        panels.setStretchFactor(1, 1)
+        panels.setSizes([255, 670, 305])
+
         layout.addWidget(panels, 1)
 
         self.audio_tab = AudioTab(self.game_path, self.settings)
         self.asset_tabs.addTab(self.audio_tab, "Audio")
 
+        archive = QPushButton("Extract from archive...")
+        archive.clicked.connect(self.extract_audio)
+        self.audio_tab.layout().addWidget(archive)
+
+        for index in range(self.asset_tabs.count()):
+            self.navigation.addTab(self.asset_tabs.tabText(index))
+
+        self.navigation.currentChanged.connect(self.asset_tabs.setCurrentIndex)
+        self.asset_tabs.currentChanged.connect(self.navigation.setCurrentIndex)
+
         def switch_workspace():
             audio = self.asset_tabs.currentWidget() is self.audio_tab
+
             self.preview.setVisible(not audio)
-            inspector.setVisible(not audio)
-            for button in (
-                self.load, self.preview_button, self.export_button,
-                self.open_button, self.blender_options_button
-            ):
-                button.setVisible(not audio)
+            self.inspect_button.setVisible(not audio)
+
+            inspector.setVisible(not audio and self.inspect_button.isChecked())
+
+            self.asset_tabs.asset_selector.setVisible(self.asset_tabs.currentWidget() is self.asset_tabs.operator_page)
 
             self.blender_options_panel.setVisible(not audio and self.blender_options_button.isChecked())
 
         self.asset_tabs.currentChanged.connect(switch_workspace)
+        self.inspect_button.toggled.connect(switch_workspace)
+
+        switch_workspace()
 
         self._add_log_panel(layout)
 
@@ -119,11 +159,14 @@ class MainWindow(QMainWindow):
     def _build_toolbar(self) -> QHBoxLayout:
         self.load = QPushButton("Load Operators")
         self.load.clicked.connect(self.load_registry)
+
         self.preview_button = QPushButton("Load Preview")
-        self.preview_button.setObjectName("primaryAction")
         self.preview_button.clicked.connect(self.load_preview)
+
         self.export_button = QPushButton("Export")
+        self.export_button.setObjectName("primaryAction")
         self.export_button.clicked.connect(self.export_selected)
+
         self.open_button = QPushButton("Open in Blender")
         self.open_button.clicked.connect(self.blender.open_model)
 
@@ -131,12 +174,21 @@ class MainWindow(QMainWindow):
         self.settings_button.setCheckable(True)
         self.settings_button.setToolTip("Paths, Asset Index and Maintenance")
 
+        brand = QLabel("R6 Forge Extractor")
+        brand.setObjectName("focusBrand")
+
+        self.navigation = QTabBar()
+        self.navigation.setExpanding(False)
+
+        self.inspect_button = QPushButton("Inspector")
+        self.inspect_button.setCheckable(True)
+
         toolbar = QHBoxLayout()
-        toolbar.addWidget(self.load)
+        toolbar.addWidget(brand)
         toolbar.addStretch()
-        toolbar.addWidget(self.preview_button)
-        toolbar.addWidget(self.export_button)
-        toolbar.addWidget(self.open_button)
+        toolbar.addWidget(self.navigation)
+        toolbar.addStretch()
+        toolbar.addWidget(self.inspect_button)
         toolbar.addWidget(self.settings_button)
         return toolbar
 
@@ -222,7 +274,8 @@ class MainWindow(QMainWindow):
             self.log.ensureCursorVisible()
 
     def _add_blender_options(self, toolbar: QHBoxLayout, layout: QVBoxLayout) -> None:
-        self.blender_options_button = QPushButton("Blender Options")
+        self.blender_options_button = QPushButton("Options")
+        self.blender_options_button.setToolTip("Blender Options")
         self.blender_options_button.setCheckable(True)
         toolbar.insertWidget(toolbar.indexOf(self.open_button) + 1, self.blender_options_button)
 
@@ -245,7 +298,7 @@ class MainWindow(QMainWindow):
 
         def update_label():
             checked = sum((self.ik_checkbox.isChecked(), self.portable_checkbox.isChecked()))
-            label = f"Blender Options ({checked})" if checked else "Blender Options"
+            label = f"Options ({checked})" if checked else "Options"
             self.blender_options_button.setText(label)
 
         self.ik_checkbox.toggled.connect(update_label)
@@ -273,6 +326,8 @@ class MainWindow(QMainWindow):
         def show_material(text):
             self.material_details.setPlainText(text)
             inspector.setCurrentWidget(self.material_details)
+            if self.asset_tabs.currentWidget() is not self.audio_tab:
+                self.inspect_button.setChecked(True)
 
         self.preview.material_bridge.material_selected.connect(show_material)
         self.preview.view.loadStarted.connect(self.material_details.clear)
@@ -430,7 +485,7 @@ class MainWindow(QMainWindow):
             self.index_button, self.load, self.browse, self.game_path,
             self.preview_button, self.blender_edit, self.blender_browse,
             self.ik_checkbox, self.portable_checkbox, self.clear_cache_button,
-            self.asset_tabs
+            self.asset_tabs, self.asset_tabs.asset_selector, self.navigation
         ):
             widget.setEnabled(not busy)
 

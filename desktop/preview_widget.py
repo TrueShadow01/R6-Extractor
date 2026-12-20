@@ -28,8 +28,9 @@ class MaterialBridge(QObject):
         self.material_selected.emit(text)
 
 class PreviewWidget(QWidget):
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, *, focus=False):
         super().__init__(parent)
+        self.focus = focus
         self.viewer_root = resource_directory() / "viewer"
         self.model_root = None
         self.cache_lease = None
@@ -149,7 +150,7 @@ class PreviewWidget(QWidget):
                             display: grid;
                             place-items: center;
                             padding: clamp(20px, 5vw, 48px);
-                            background: #1c2129;
+                            background: #19191b;
                             color: #e8edf4;
                             font: 14px / 1.5 "Segoe UI", sans-serif;
                         }
@@ -175,10 +176,10 @@ class PreviewWidget(QWidget):
                             place-items: center;
                             width: 36px;
                             height: 36px;
-                            border: 1px solid #37635f;
+                            border: 1px solid #755425;
                             border-radius: 10px;
-                            background: #223e40;
-                            color: #6edbd1;
+                            background: #45351e;
+                            color: #ffc361;
                             letter-spacing: 0;
                             font-size: 14px;
                         }
@@ -204,7 +205,7 @@ class PreviewWidget(QWidget):
                             border: 1px solid #354050;
                             border-radius: 12px;
                             overflow: hidden;
-                            background: #202630;
+                            background: #242426;
                         }
 
                         li {
@@ -215,7 +216,7 @@ class PreviewWidget(QWidget):
                         }
 
                         li + li {
-                            border-top: 1px solid: #303947;
+                            border-top: 1px solid #39393d;
                         }
 
                         .number {
@@ -225,8 +226,8 @@ class PreviewWidget(QWidget):
                             width: 28px;
                             height: 28px;
                             border-radius: 8px;
-                            background: #293540;
-                            color: #6edbd1;
+                            background: #45351e;
+                            color: #ffc361;
                             font-size: 12px;
                             font-weight: 600;
                         }
@@ -292,7 +293,7 @@ class PreviewWidget(QWidget):
                             <span class="number" aria-hidden="true">02</span>
                             <div>
                                 <h2>Explore the model</h2>
-                                <p>Click <strong>Load Preview</strong>.
+                                <p>Click <strong>Load Operators</strong>, select a model, then click <strong>Load Preview</strong>.
                                 Shift-click a surface to inspect its material.</p>
                             </div>
                         </li>
@@ -315,6 +316,7 @@ class PreviewWidget(QWidget):
 
     def show_state(self, title, message, *, loading=False):
         self._release_preview()
+        self.setAutoFillBackground(False)
         self.preparing = loading
         self.label.hide()
         progress = '<progress aria-label="Preparing preview"></progress>' if loading else ""
@@ -338,7 +340,7 @@ class PreviewWidget(QWidget):
                             display: grid;
                             place-items: center;
                             padding: 24px;
-                            background: #24282d;
+                            background: #19191b;
                             color: #e8edf4;
                             font: 14px / 1.5 "Segoe UI", sans-serif;
                         }}
@@ -348,7 +350,7 @@ class PreviewWidget(QWidget):
                             padding: 28px;
                             border: 1px solid #354050;
                             border-radius: 12px;
-                            background: #202630;
+                            background: #242426;
                         }}
 
                         h1 {{
@@ -369,7 +371,7 @@ class PreviewWidget(QWidget):
                             width: 100%;
                             height: 6px;
                             margin-top: 24px;
-                            accent-color: #42c8bd;
+                            accent-color: #ffb949;
                         }}
                     </style>
                 </head>
@@ -429,10 +431,19 @@ class PreviewWidget(QWidget):
         self.model_root = root
         self.manifest = {
             "name": document["operator_name"],
+            "focus": self.focus,
             "models": models
         }
-        self.label.setText(f"{document['operator_name']} - basic glTF material preview")
-        self.label.show()
+        if not self.focus:
+            self.label.setText(f"{document['operator_name']} - basic glTF material preview")
+            self.label.show()
+
+        if self.focus:
+            palette = self.palette()
+            palette.setColor(self.backgroundRole(), QColor("#bfbdba"))
+            self.setPalette(palette)
+            self.setAutoFillBackground(True)
+
         self.preparing = False
         port = self.server.server_address[1]
         self.view.load(QUrl(f"http://127.0.0.1:{port}/{self.token}/viewer/index.html"))

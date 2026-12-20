@@ -57,6 +57,8 @@ function resize() {
     camera.updateProjectionMatrix();
 }
 
+let frontView = false;
+
 function frameModel() {
     model.updateWorldMatrix(true);
     const bounds = new THREE.Box3().setFromObject(model);
@@ -68,10 +70,11 @@ function frameModel() {
     const radius = Math.max(sphere.radius, 0.01);
     const vertical = THREE.MathUtils.degToRad(camera.fov / 2);
     const horizontal = Math.atan(Math.tan(vertical) * camera.aspect);
-    const distance = radius / Math.sin(Math.min(vertical, horizontal)) * 1.15;
+    const distance = radius / Math.sin(Math.min(vertical, horizontal)) * (frontView ? 1.06 : 1.15);
 
     controls.target.copy(sphere.center);
-    camera.position.copy(sphere.center).add(new THREE.Vector3(0.2, 0.08, 1).normalize().multiplyScalar(distance));
+    const direction = new THREE.Vector3(0.2, 0.08, frontView ? -1 : 1);
+    camera.position.copy(sphere.center).addScaledVector(direction.normalize(), distance);
     camera.near = Math.max(radius / 1000, 0.0001);
     camera.far = distance + radius * 100;
     camera.updateProjectionMatrix();
@@ -158,6 +161,14 @@ try {
         throw new Error(`Manifest request failed: ${response.status}`);
     }
     const manifest = await response.json();
+
+    if (manifest.focus) {
+        renderer.setClearColor(0xbfbdba);
+        document.body.classList.add("focus");
+
+        frontView = manifest.models.some(url => url.includes("/body/"));
+    }
+
     const loader = new GLTFLoader();
 
     installEightWeightPreview(loader);
@@ -190,6 +201,9 @@ try {
     installMaterialInspector(renderer, camera, model);
     delete status.dataset.state;
     status.textContent = `${manifest.name} · Left Click drag: orbit · Right Click drag: pan · Mouse Wheel: zoom`;
+    if (manifest.focus) {
+        status.textContent = manifest.name;
+    }
 } catch (error) {
     status.dataset.state = "error";
     window.r6Audit.error = String(error);

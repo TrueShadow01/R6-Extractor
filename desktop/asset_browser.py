@@ -2,12 +2,26 @@
 
 from PySide6.QtCore import QSignalBlocker, Qt, Signal
 from PySide6.QtWidgets import (
-    QComboBox, QLabel, QLineEdit, QListWidget, QListWidgetItem,
-    QTabWidget, QVBoxLayout, QWidget
+    QComboBox, QLineEdit, QListWidget, QListWidgetItem,
+    QTabBar, QTabWidget, QVBoxLayout, QWidget
 )
 
 from src.environment import ENVIRONMENT_GROUPS
 from src.gadgets import GADGETS
+
+ATTACKERS = set("""
+    Ace Amaru Ash Blackbeard Blitz Brava Buck Capitao Deimos Dokkaebi
+    Finka Flores Fuze Glaz Gridlock Grim Hibana Iana IQ Jackal Kali Lion
+    Maverick Montagne Nokk Nomad Osa Ram Rauora Sens Sledge Striker
+    Thatcher Thermite Twitch Ying Zero Zofia
+""".split()) | {"Solid Snake"}
+
+DEFENDERS = set("""
+    Alibi Aruni Azami Bandit Castle Caveira Clash Denari Doc Echo Ela Fenrir
+    Frost Goyo Jager Kaid Kapkan Lesion Maestro Melusi Mira Mozzie Mute Noor
+    Oryx Pulse Rook Sentry Skopos Smoke Solis Tachanka Thorn Thunderbird
+    Tubarao Valkyrie Vigil Wamai Warden
+""".split())
 
 class AssetBrowser(QTabWidget):
     asset_changed = Signal()
@@ -24,16 +38,24 @@ class AssetBrowser(QTabWidget):
         self.search.setPlaceholderText("Search operators...")
         layout.addWidget(self.search)
 
+        self.team = QTabBar()
+        self.team.setObjectName("teamFilter")
+
+        for label in ("All", "Attackers", "Defenders"):
+            self.team.addTab(label)
+
+        layout.addWidget(self.team)
+
         self.operators = QListWidget()
         self.operators.setSpacing(2)
         layout.addWidget(self.operators)
 
-        layout.addWidget(QLabel("Model"))
-        self.asset_selector = QComboBox()
+        self.asset_selector = QComboBox(self)
+        self.asset_selector.setMinimumContentsLength(12)
+        self.asset_selector.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.asset_selector.setObjectName("inspectorLayers")
         self.asset_selector.addItem("Default Outfit", None)
         self.asset_selector.setToolTip("Choose the Default Outfit, an Elite Outfit or a Gadget.")
-        layout.addWidget(self.asset_selector)
 
         self.environment_list = QListWidget()
         for title, assets in ENVIRONMENT_GROUPS.items():
@@ -53,6 +75,7 @@ class AssetBrowser(QTabWidget):
         self.addTab(self.operator_page, "Operators")
         self.addTab(self.environment_list, "Environment")
 
+        self.team.currentChanged.connect(lambda: self.filter_operators(self.search.text()))
         self.search.textChanged.connect(self.filter_operators)
         self.operators.currentItemChanged.connect(self._operator_changed)
         self.asset_selector.currentIndexChanged.connect(self.asset_changed)
@@ -76,9 +99,12 @@ class AssetBrowser(QTabWidget):
 
     def filter_operators(self, text):
         query = text.strip().casefold()
+        team = (None, ATTACKERS, DEFENDERS)[self.team.currentIndex()]
+
         for index in range(self.operators.count()):
             item = self.operators.item(index)
-            item.setHidden(query not in item.text().casefold())
+            wrong_team = team is not None and item.text() not in team
+            item.setHidden(wrong_team or query not in item.text().casefold())
 
         current = self.operators.currentItem()
         if current is not None and current.isHidden():
