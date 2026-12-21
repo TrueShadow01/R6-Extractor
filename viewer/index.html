@@ -125,24 +125,39 @@
 
             .focus #toolbar {
                 left: auto;
-                right: 14px;
+                right: 12px;
                 background: #19191b;
                 border: 0;
+                padding: 5px;
+                gap: 3px;
             }
 
-            .focus #toolbar button {
+            .focus #toolbar :is(button, select) {
+                font: inherit;
                 background: #28282a;
                 border: 0;
+                border-radius: 6px;
+                padding: 6px 10px;
+                cursor: pointer;
             }
 
-            .focuse #toolbar button:hover {
+            .focus #toolbar :is(button, select):hover:not(:disabled) {
                 background: #454548;
+            }
+
+            .focus #toolbar #studio[aria-pressed="true"] {
+                background: #45351e;
+                color: #ffc361;
+            }
+
+            .focus #toolbar :is(button, select):focus-visible {
+                outline: 2px solid #ffb949;
             }
 
             .focus #status:not([data-state]) {
                 top: 16px;
                 bottom: auto;
-                max-width: calc(100% - 290px);
+                max-width: calc(100% - 312px);
                 color: #242424;
                 background: transparent;
                 border: 0;
@@ -164,8 +179,17 @@
     </head>
     <body>
         <div id="toolbar">
-            <button id="frame">Frame Model</button>
-            <button id="reload" disabled>Reload Preview</button>
+            <select id="views" aria-label="Camera preset" hidden>
+                <option value="">View</option>
+                <option value="front">Front</option>
+                <option value="side">Side</option>
+                <option value="back">Back</option>
+                <option value="top">Top</option>
+            </select>
+
+            <button id="studio" aria-pressed="true" title="Toggle studio lighting and contact shadow" hidden>Studio</button>
+            <button id="frame" title="Reset camera (F)">Fit</button>
+            <button id="reload" title="Reload model" disabled>Reload</button>
         </div>
         <div id="status" data-state="loading">Loading Geometry and Textures...</div>
         <script>

@@ -7,7 +7,7 @@ import { applySiegeClothing } from "./clothing.js";
 import { applySiegeGlass } from "./glass.js";
 import { applySiegeSurfaces } from "./surface.js";
 import { applyExperimentalHair } from "./hair.js";
-import { installStudioEnvironment } from "./environment.js";
+import { installStudioEnvironment, makeContactShadow } from "./environment.js";
 import { installPreviewReload } from "./reload.js";
 import { installMaterialInspector } from "./inspector.js";
 
@@ -58,31 +58,156 @@ function resize() {
 }
 
 let frontView = false;
+let studioBounds = null;
 
-function frameModel() {
-    model.updateWorldMatrix(true);
-    const bounds = new THREE.Box3().setFromObject(model);
+function frameModel(view = "fit") {
+    if (!studioBounds) {
+        model.updateWorldMatrix(true);
+    }
+
+    const bounds = studioBounds ?? new THREE.Box3().setFromObject(model);
+
     if (bounds.isEmpty()) {
         return;
     }
 
     const sphere = bounds.getBoundingSphere(new THREE.Sphere());
     const radius = Math.max(sphere.radius, 0.01);
+
     const vertical = THREE.MathUtils.degToRad(camera.fov / 2);
     const horizontal = Math.atan(Math.tan(vertical) * camera.aspect);
-    const distance = radius / Math.sin(Math.min(vertical, horizontal)) * (frontView ? 1.06 : 1.15);
+
+    const sign = frontView ? -1 : 1;
+    const direction = new THREE.Vector3(0.2, 0.08, sign);
+
+    if (view === "front" || view === "portrait") {
+        direction.set(0, 0, sign);
+    }
+
+    if (view === "back") {
+        direction.set(0, 0, -sign);
+    }
+    if (view === "side") {
+        direction.set(1, 0, 0);
+    }
+    if (view === "top") {
+        direction.set(0, 1, sign * 0.0001);
+    }
+
+    direction.normalize();
+
+    let distance = radius / Math.sin(Math.min(vertical, horizontal)) * 1.15;
+
+    if (studioBounds) {
+        controls.enableDamping = false;
+        controls.update();
+        controls.enableDamping = true;
+
+        // fit the projected box, keeping the top toolbar clear
+        const center = sphere.center;
+
+        const rotation = new THREE.Matrix4().lookAt(direction, new THREE.Vector3(), camera.up);
+
+        const box = bounds.clone().translate(center.clone().negate());
+
+        const half = box.applyMatrix4(rotation.transpose()).max;
+
+        const fraction = THREE.MathUtils.clamp(1 - 120 / innerHeight, 0.4, 0.83);
+
+        distance = half.z + Math.max(half.x / Math.tan(horizontal) / 0.88, half.y / Math.tan(vertical) / fraction);
+
+        if (view === "portrait") {
+            const height = bounds.max.y - bounds.min.y;
+
+            center.y = bounds.max.y - height * 0.14;
+
+            distance = height * 0.19 / Math.tan(Math.min(vertical, horizontal));
+        }
+    }
 
     controls.target.copy(sphere.center);
-    const direction = new THREE.Vector3(0.2, 0.08, frontView ? -1 : 1);
-    camera.position.copy(sphere.center).addScaledVector(direction.normalize(), distance);
+
+    camera.position.copy(sphere.center).addScaledVector(direction, distance);
+
     camera.near = Math.max(radius / 1000, 0.0001);
     camera.far = distance + radius * 100;
+
     camera.updateProjectionMatrix();
     controls.update();
 }
 
+function setupStudio() {
+    model.updateWorldMatrix(true, true);
+
+    studioBounds= new THREE.Box3().setFromObject(model, true);
+
+    if (studioBounds.isEmpty()) {
+        return;
+    }
+
+    camera.fov = 32;
+
+    let shadow;
+
+    try {
+        shadow = makeContactShadow(renderer, scene, studioBounds, frontView);
+    } catch (error) {
+        console.warn("Contact shadow unavailable", error);
+    }
+
+    const studio = document.querySelector("#studio");
+    const views = document.querySelector("#views");
+
+    if (frontView) {
+        views.add(new Option("Portrait", "portrait"));
+    }
+
+    studio.hidden = views.hidden = false;
+
+    function setStudio(on) {
+        studio.setAttribute("aria-pressed", String(on));
+
+        if (shadow) {
+            shadow.visible = on;
+        }
+
+        const z = on && frontView ? -4 : 4;
+
+        key.position.set(3, 5, z);
+        key.intensity = on ? 2.4 : 3;
+
+        fill.position.set(-3, 2, -z);
+        fill.intensity = on ? 1.5 : 1;
+    }
+
+    setStudio(true);
+
+    studio.onclick = () => {
+        setStudio(studio.getAttribute("aria-pressed") !== "true");
+    };
+
+    views.onchange = () => {
+        if (views.value) {
+            frameModel(views.value);
+        }
+
+        views.value = "";
+        views.blur();
+    };
+
+    window.addEventListener("keydown", event => {
+        if (event.ctrlKey || event.altKey || event.metaKey || event.target === views) {
+            return;
+        }
+
+        if (event.key.toLowerCase() === "f") {
+            frameModel();
+        }
+    });
+}
+
 window.addEventListener("resize", resize);
-document.querySelector("#frame").onclick = frameModel;
+document.querySelector("#frame").onclick = () => frameModel();
 resize();
 
 renderer.setAnimationLoop(() => {
@@ -195,9 +320,14 @@ try {
         model.add(gltf.scene);
     }
 
-    window.r6Audit.ready = true;
+    if (manifest.focus) {
+        setupStudio();
+    }
+
     frameModel();
     installPreviewReload(camera, controls, manifest.models);
+
+    window.r6Audit.ready = true;
     installMaterialInspector(renderer, camera, model);
     delete status.dataset.state;
     status.textContent = `${manifest.name} · Left Click drag: orbit · Right Click drag: pan · Mouse Wheel: zoom`;
