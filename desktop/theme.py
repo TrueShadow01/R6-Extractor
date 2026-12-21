@@ -1,9 +1,54 @@
 """Shared Qt style, palette and stylesheet for the desktop application"""
 
-from PySide6.QtGui import QColor, QFont, QPalette
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPalette, QPixmap
+from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QApplication
 
 STYLE_NAME = "Fusion"
+
+_ICONS = {
+    "operators": (
+        "M15 21v-2a5 5 0 0 0-5-5H7a5 5 0 0 0-5 5v2 "
+        "M12.5 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0 "
+        "M16 3a4 4 0 0 1 0 8 M18 14q4 1 4 6"
+    ),
+    "preview": "M6 4L20 12 6 20Z",
+    "export": "M12 3v12 M7 10l5 5 5-5 M4 15v5h16v-5",
+    "open": "M13 4h7v7 M20 4L10 14 M9 5H4v15h15v-5",
+    "options": (
+        "M3 7h3m6 0h9 M3 17h9m6 0h3 "
+        "M12 7a3 3 0 1 1-6 0 3 3 0 1 1 6 0 "
+        "M18 17a3 3 0 1 1-6 0 3 3 0 1 1 6 0"
+    ),
+    "inspector": "M3 4h18v16H3Z M14 4v16",
+    "settings": (
+        "M9 2h6l1 3 3 1 2 4-2 2 2 2-2 4-3 1-1 3H9"
+        "l-1-3-3-1-2-4 2-2-2-2 2-4 3-1Z "
+        "M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0"
+    ),
+    "log": "M4 6l6 6-6 6 M12 18h8",
+    "copy": "M9 9h12v12H9Z M15 5V3H3v12h2",
+}
+
+
+def action_icon(name: str, color: str = "#e4e4e7") -> QIcon:
+    svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">'
+        f'<path d="{_ICONS[name]}" fill="none" stroke="{color}" '
+        'stroke-width="1.9" stroke-linecap="round" '
+        'stroke-linejoin="round"/></svg>'
+    )
+
+    pixmap = QPixmap(48, 48)
+    pixmap.fill(Qt.GlobalColor.transparent)
+
+    with QPainter(pixmap) as painter:
+        QSvgRenderer(svg.encode()).render(painter)
+
+    pixmap.setDevicePixelRatio(3)
+
+    return QIcon(pixmap)
 
 def apply_modern_theme(app: QApplication) -> None:
     app.setFont(QFont("Segoe UI", 10))
@@ -147,6 +192,49 @@ def apply_modern_theme(app: QApplication) -> None:
 
         QStatusBar::item {
             border: none;
+        }
+
+        QPushButton, QTabBar#workspaceTabs::tab {
+            font-size: 14px;
+            font-weight: 600;
+        }
+
+        QFrame#focusDock QPushButton {
+            padding: 8px 6px;
+        }
+
+        QPushButton:flat {
+            background: transparent;
+            color: #cdced2;
+        }
+
+        QPushButton:flat:hover {
+            background: #29292c;
+        }
+
+        QPushButton:flat:checked {
+            background: #45351e;
+            color: #ffc361;
+        }
+
+        QPushButton:pressed, QPushButton:flat:pressed {
+            background: #111113;
+        }
+
+        QPushButton#primaryAction:enabled:pressed {
+            background: #e0982c;
+        }
+
+        QPushButton:disabled, QComboBox:disabled {
+            color: #85858b;
+            background: #212123;
+        }
+
+        QToolTip {
+            color: #f4f4f3;
+            background: #28282b;
+            border: 1px solid #49494c;
+            padding: 5px;
         }
 
         QCheckBox {

@@ -79,7 +79,7 @@ export function makeContactShadow(renderer, scene, bounds, operator) {
         side: THREE.DoubleSide,
         toneMapped: false
     });
-    
+
     const target = new THREE.WebGLRenderTarget(256, 256);
 
     const previousTarget = renderer.getRenderTarget();

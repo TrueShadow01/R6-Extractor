@@ -116,8 +116,8 @@ Save the scene as `.blend` to preserve controls and constraints. The manual **Fi
 Requires 64-bit Python 3.10 or newer. Run from the project directory:
 
 ```powershell
-py -3 -m pip install -r requirements-gui.txt
-py -3 -B app.py
+py -3.11 -m pip install -r requirements-gui.txt
+py -3.11 app.py
 ```
 
 For source execution, place Oodle beside `main.py` or use `R6_OODLE_DLL`.
@@ -135,8 +135,8 @@ Selection follows mesh geometry rather than texture-alpha pixels. The layer drop
 The CLI also supports archive scanning, resumable raw extraction, catalogs and model discovery:
 
 ```powershell
-py -3 -B main.py -h
-py -3 -B -m unittest discover -s tests -v
+py -3.11 main.py -h
+py -3.11 -m unittest discover -s tests -v
 ```
 
 The standalone CLI is available through:

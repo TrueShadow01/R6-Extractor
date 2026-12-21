@@ -139,7 +139,7 @@ function frameModel(view = "fit") {
 function setupStudio() {
     model.updateWorldMatrix(true, true);
 
-    studioBounds= new THREE.Box3().setFromObject(model, true);
+    studioBounds = new THREE.Box3().setFromObject(model, true);
 
     if (studioBounds.isEmpty()) {
         return;

@@ -24,7 +24,7 @@ from desktop.audio_tab import AudioTab
 from desktop.preview_widget import PreviewWidget
 from desktop.preview_cache import CacheLease
 from desktop.material_inspector import MaterialInspector
-from desktop.theme import STYLE_NAME, apply_modern_theme
+from desktop.theme import STYLE_NAME, action_icon, apply_modern_theme
 from desktop.workers import CacheCleaner, RegistryLoader
 from desktop.processes import WorkerProcess
 from desktop.blender_integration import DEFAULT_BLENDER, BlenderIntegration
@@ -148,6 +148,7 @@ class MainWindow(QMainWindow):
         switch_workspace()
 
         self._add_log_panel(layout)
+        self._style_actions()
 
         self.statusBar().showMessage("Choose the game folder then load operators or select Environment.")
 
@@ -155,6 +156,26 @@ class MainWindow(QMainWindow):
         if developer_mode:
             from devtools.audit.actions import AuditActions
             self.audit_actions = AuditActions(self)
+
+    def _style_actions(self):
+        self.navigation.setObjectName("workspaceTabs")
+        self.navigation.setDrawBase(False)
+        self.asset_tabs.team.setDrawBase(False)
+
+        self.load.setIcon(action_icon("operators"))
+        self.export_button.setIcon(action_icon("export", "#211909"))
+
+        for button, name in (
+            (self.preview_button, "preview"),
+            (self.open_button, "open"),
+            (self.blender_options_button, "options"),
+            (self.inspect_button, "inspector"),
+            (self.settings_button, "settings"),
+            (self.log_toggle, "log"),
+            (self.copy_log_button, "copy"),
+        ):
+            button.setIcon(action_icon(name))
+            button.setFlat(True)
 
     def _build_toolbar(self) -> QHBoxLayout:
         self.load = QPushButton("Load Operators")
@@ -167,14 +188,16 @@ class MainWindow(QMainWindow):
         self.export_button.setObjectName("primaryAction")
         self.export_button.clicked.connect(self.export_selected)
 
-        self.open_button = QPushButton("Open in Blender")
+        self.open_button = QPushButton("Open")
+        self.open_button.setToolTip("Open in Blender")
+        self.open_button.setAccessibleName("Open in Blender")
         self.open_button.clicked.connect(self.blender.open_model)
 
         self.settings_button = QPushButton("Settings")
         self.settings_button.setCheckable(True)
         self.settings_button.setToolTip("Paths, Asset Index and Maintenance")
 
-        brand = QLabel("R6 Forge Extractor")
+        brand = QLabel('<span style="color:#ffb949">R6</span>&nbsp; Forge Extractor')
         brand.setObjectName("focusBrand")
 
         self.navigation = QTabBar()
@@ -274,7 +297,8 @@ class MainWindow(QMainWindow):
             self.log.ensureCursorVisible()
 
     def _add_blender_options(self, toolbar: QHBoxLayout, layout: QVBoxLayout) -> None:
-        self.blender_options_button = QPushButton("Options")
+        self.blender_options_button = QPushButton()
+        self.blender_options_button.setAccessibleName("Blender Options")
         self.blender_options_button.setToolTip("Blender Options")
         self.blender_options_button.setCheckable(True)
         toolbar.insertWidget(toolbar.indexOf(self.open_button) + 1, self.blender_options_button)
@@ -298,8 +322,7 @@ class MainWindow(QMainWindow):
 
         def update_label():
             checked = sum((self.ik_checkbox.isChecked(), self.portable_checkbox.isChecked()))
-            label = f"Options ({checked})" if checked else "Options"
-            self.blender_options_button.setText(label)
+            self.blender_options_button.setText(str(checked) if checked else "")
 
         self.ik_checkbox.toggled.connect(update_label)
         self.portable_checkbox.toggled.connect(update_label)
