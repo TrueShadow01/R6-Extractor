@@ -20,7 +20,8 @@ class BlenderIntegration:
 
     def choose_executable(self):
         w = self.window
-        filename, _ = QFileDialog.getOpenFileName(w, "Choose Blender 4.5", w.blender_edit.text().strip(), "Blender executable (blender.exe)")
+        parent = w.blender_edit.window() if w.blender_edit.isVisible() else w
+        filename, _ = QFileDialog.getOpenFileName(parent, "Choose Blender 4.5", w.blender_edit.text().strip(), "Blender executable (blender.exe)")
         if filename:
             w.blender_edit.setText(filename)
         return filename

@@ -4,7 +4,7 @@ import sys
 import sqlite3
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QProcess
+from PySide6.QtCore import Qt, QProcess, QTimer
 from PySide6.QtGui import QTextCursor, QIcon
 from PySide6.QtWidgets import (
     QApplication, QFileDialog, QLabel, QLineEdit, QMainWindow,
@@ -22,13 +22,14 @@ from desktop.asset_browser import AssetBrowser
 from src import game_paths
 from desktop.audio_tab import AudioTab
 from desktop.preview_widget import PreviewWidget
-from desktop.preview_cache import CacheLease
+from desktop.preview_cache import CacheLease, cache_root
 from desktop.material_inspector import MaterialInspector
 from desktop.theme import STYLE_NAME, action_icon, apply_modern_theme
 from desktop.workers import CacheCleaner, RegistryLoader
 from desktop.processes import WorkerProcess
 from desktop.blender_integration import DEFAULT_BLENDER, BlenderIntegration
 from desktop.settings import DesktopSettings
+from desktop.settings_dialog import SettingsDialog
 from app_runtime import application_directory, resource_directory
 
 class LogOutput(QPlainTextEdit):
@@ -71,7 +72,7 @@ class MainWindow(QMainWindow):
         header = self._build_toolbar()
         layout.addLayout(header)
 
-        self._add_settings_panel(layout)
+        self._build_settings_dialog()
 
         dock = QFrame()
         dock.setObjectName("focusDock")
@@ -194,7 +195,7 @@ class MainWindow(QMainWindow):
         self.open_button.clicked.connect(self.blender.open_model)
 
         self.settings_button = QPushButton("Settings")
-        self.settings_button.setCheckable(True)
+        self.settings_button.setShortcut("Ctrl+,")
         self.settings_button.setToolTip("Paths, Asset Index and Maintenance")
 
         brand = QLabel('<span style="color:#ffb949">R6</span>&nbsp; Forge Extractor')
@@ -215,58 +216,58 @@ class MainWindow(QMainWindow):
         toolbar.addWidget(self.settings_button)
         return toolbar
 
-    def _add_settings_panel(self, layout: QVBoxLayout) -> None:
-        self.settings_panel = QWidget()
-        settings_layout = QVBoxLayout(self.settings_panel)
-        settings_layout.setContentsMargins(0, 8, 0, 8)
+    def _build_settings_dialog(self):
+        dialog = self.settings_dialog = SettingsDialog(self)
 
-        self.game_path = QLineEdit()
-        self.game_path.setPlaceholderText("Rainbow Six Siege Installation Folder")
-        self.game_path.setText(self.settings.game_directory())
-        self.game_path.textChanged.connect(self.settings.set_game_directory)
+        general = dialog.page(
+            "General", "Rainbow Six Siege",
+            f"Choose the folder containing {game_paths.REGISTRY_ARCHIVE}. "
+            "After changing folders, reload the operators."
+        )
 
-        self.browse = QPushButton("Browse...")
-        self.browse.clicked.connect(self.choose_folder)
+        self.game_path, self.browse = dialog.path_row(
+            general, self.settings.game_directory(),
+            self.settings.set_game_directory, self.choose_folder, folder=True
+        )
 
-        game_row = QHBoxLayout()
-        game_row.addWidget(QLabel("Game Folder"))
-        game_row.addWidget(self.game_path, 1)
-        game_row.addWidget(self.browse)
-        settings_layout.addLayout(game_row)
+        self.index_button = dialog.action(
+            general, "Build / Update Asset Index", self.build_asset_index
+        )
 
-        self.blender_edit = QLineEdit()
-        self.blender_edit.setPlaceholderText("Path to Blender 4.5 blender.exe")
-        self.blender_edit.setText(self.settings.blender_executable(DEFAULT_BLENDER))
-        self.blender_edit.textChanged.connect(self.settings.set_blender_executable)
+        blender = dialog.page(
+            "Blender", "Blender 4.5",
+            "Choose blender.exe to open exported models and install the R6 add-on."
+        )
 
-        self.blender_browse = QPushButton("Browse...")
-        self.blender_browse.clicked.connect(self.blender.choose_executable)
+        self.blender_edit, self.blender_browse = dialog.path_row(
+            blender, self.settings.blender_executable(DEFAULT_BLENDER),
+            self.settings.set_blender_executable, self.blender.choose_executable
+        )
 
-        blender_row = QHBoxLayout()
-        blender_row.addWidget(QLabel("Blender 4.5"))
-        blender_row.addWidget(self.blender_edit, 1)
-        blender_row.addWidget(self.blender_browse)
-        settings_layout.addLayout(blender_row)
+        self.install_button = dialog.action(
+            blender, "Install Blender 4.5 Add-On", self.blender.install_addon
+        )
 
-        self.index_button = QPushButton("Build / Update Asset Index")
-        self.index_button.clicked.connect(self.build_asset_index)
-        self.install_button = QPushButton("Install Blender 4.5 Add-On")
-        self.install_button.clicked.connect(self.blender.install_addon)
-        self.clear_cache_button = QPushButton("Clear Preview Cache")
-        self.clear_cache_button.clicked.connect(self.clear_preview_cache)
+        storage = dialog.page(
+            "Storage", "Preview cache",
+            "Check how much space unused previews occupy before removing them. "
+            "The current preview is protected."
+        )
 
-        maintenance_row = QHBoxLayout()
-        maintenance_row.addWidget(self.index_button)
-        maintenance_row.addWidget(self.install_button)
-        maintenance_row.addWidget(self.clear_cache_button)
-        maintenance_row.addStretch()
-        settings_layout.addLayout(maintenance_row)
+        location = QLineEdit(str(cache_root()))
+        location.setReadOnly(True)
+        location.setCursorPosition(0)
+        storage.addWidget(location)
 
-        layout.addWidget(self.settings_panel)
-        self.settings_button.toggled.connect(self.settings_panel.setVisible)
-        needs_setup = not (Path(self.game_path.text().strip()) / game_paths.REGISTRY_ARCHIVE).is_file()
-        self.settings_button.setChecked(needs_setup)
-        self.settings_panel.setVisible(needs_setup)
+        self.clear_cache_button = dialog.action(
+            storage, "Check unused previews", self.clear_preview_cache
+        )
+
+        self.settings_button.clicked.connect(dialog.open)
+
+        folder = self.game_path.text().strip()
+        if not folder or not (Path(folder) / game_paths.REGISTRY_ARCHIVE).is_file():
+            QTimer.singleShot(0, dialog.open)
 
     def _add_log_panel(self, layout: QVBoxLayout) -> None:
         self.log = LogOutput()
@@ -357,7 +358,7 @@ class MainWindow(QMainWindow):
         return inspector
 
     def choose_folder(self):
-        folder = QFileDialog.getExistingDirectory(self, "Choose Rainbow Six Siege Folder", self.game_path.text())
+        folder = QFileDialog.getExistingDirectory(self.settings_dialog, "Choose Rainbow Six Siege Folder", self.game_path.text())
         if folder:
             self.game_path.setText(folder)
 
