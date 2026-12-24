@@ -4,8 +4,6 @@ A Windows tool for browsing Rainbow Six Siege assets. Preview and export operato
 <sub>Your shareholders have no jurisdiction over our curiosity.</sub>
 ![R6 Forge Extractor desktop UI](docs/images/desktop-ui.png)
 
-*Desktop interface showing Blitz in the interactive 3D preview.*
-
 [![Latest Release](https://img.shields.io/github/v/release/TrueShadow01/R6-Extractor)](https://github.com/TrueShadow01/R6-Extractor/releases)
 [![Downloads](https://img.shields.io/github/downloads/TrueShadow01/R6-Extractor/total)](https://github.com/TrueShadow01/R6-Extractor/releases)
 [![License](https://img.shields.io/github/license/TrueShadow01/R6-Extractor)](LICENSE)
