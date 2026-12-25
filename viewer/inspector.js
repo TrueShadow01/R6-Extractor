@@ -235,6 +235,15 @@ export function installMaterialInspector(renderer, camera, model) {
             captureId,
             selected: index,
             layers: capturedLayers.map(({ material }, layer) => `${layer + 1}: ${material.userData.siegeMaterialUid ?? material.name}` + (material.opacity === 0 ? " [zero opacity]" : "")),
+            surface: {
+                name: material.name,
+                shader: extras.siegeShaderUid ?? "unknown",
+                opacity: material.opacity,
+                transparent: material.transparent,
+                cutoff: material.alphaTest,
+                fallback: extras.siegeMaterialFallback,
+                approximation: extras.siegeMaterialApproximation || extras.siegeOpticalApproximation
+            },
             text
         });
     }

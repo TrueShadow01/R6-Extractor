@@ -343,9 +343,10 @@ class MainWindow(QMainWindow):
         details_layout.addWidget(self.details, 1)
 
         inspector = QTabWidget()
-        inspector.addTab(details_page, "Details")
+        inspector.tabBar().setDrawBase(False)
+        inspector.addTab(details_page, "Model")
         self.material_details = MaterialInspector(self.preview)
-        inspector.addTab(self.material_details, "Materials / Textures")
+        inspector.addTab(self.material_details, "Material")
 
         def show_material(text):
             self.material_details.setPlainText(text)

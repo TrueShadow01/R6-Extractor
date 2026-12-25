@@ -4,13 +4,15 @@ import json
 from pathlib import Path
 from urllib.parse import unquote
 
-from PySide6.QtCore import QSize
+from PySide6.QtCore import QSize, Qt, QSignalBlocker
 from PySide6.QtGui import QIcon, QImageReader, QPixmap
 from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QPlainTextEdit,
-    QListWidget, QListWidgetItem, QComboBox,
-    QLabel
+    QApplication, QComboBox, QHBoxLayout, QLabel, QListWidget,
+    QListWidgetItem, QPlainTextEdit, QPushButton, QTabWidget,
+    QVBoxLayout, QWidget
 )
+
+from desktop.theme import action_icon
 
 class MaterialInspector(QWidget):
     def __init__(self, preview, parent=None):
@@ -20,42 +22,71 @@ class MaterialInspector(QWidget):
         self.documents = []
         self.capture_id = None
 
-        self.details = QPlainTextEdit()
-        self.details.setReadOnly(True)
-        self.details.setPlaceholderText("Load a preview, then Shift-click a model surface.")
+        self.hint = QLabel()
+        self.hint.setObjectName("inspectorHint")
+        self.hint.setWordWrap(True)
+        self.hint.setTextFormat(Qt.TextFormat.PlainText)
 
-        self.layer_choices = QComboBox()
-        self.layer_choices.setObjectName("inspectorLayers")
-        self.layer_choices.setPlaceholderText("No surface selected")
-        self.layer_choices.setMinimumContentsLength(16)
-        self.layer_choices.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        self.layer_choices.setEnabled(False)
-        self.layer_choices.currentIndexChanged.connect(self.choose_layer)
-
-        self.textures = QListWidget()
-        self.textures.setObjectName("textureCards")
-        self.textures.setIconSize(QSize(96, 96))
-        self.textures.setWordWrap(True)
-        self.textures.setSpacing(4)
-
-        hint = QLabel("Shift-click a surface to inspect its material and textures.")
-        hint.setObjectName("inspectorHint")
-        hint.setWordWrap(True)
+        self.panel = QWidget()
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(10, 10, 10, 10)
-        layout.setSpacing(8)
-        layout.addWidget(hint)
+        layout.addWidget(self.hint, 0, Qt.AlignmentFlag.AlignTop)
+        layout.addWidget(self.panel, 1)
 
-        for title, widget, stretch in (
-            ("Surface layer", self.layer_choices, 0),
-            ("Material properties", self.details, 2),
-            ("Textures", self.textures, 3)
-        ):
-            heading = QLabel(title)
-            heading.setObjectName("inspectorHeading")
-            layout.addWidget(heading)
-            layout.addWidget(widget, stretch)
+        column = QVBoxLayout(self.panel)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.setSpacing(8)
+
+        header = QHBoxLayout()
+        heading = QLabel("Surface layer")
+        heading.setObjectName("inspectorHeading")
+        header.addWidget(heading, 1)
+
+        copy = QPushButton(action_icon("copy"), "Copy report")
+        copy.setToolTip("Copy the full material report")
+        copy.setFlat(True)
+        copy.clicked.connect(self.copy_report)
+        header.addWidget(copy)
+        column.addLayout(header)
+
+        self.layer_choices = QComboBox()
+        self.layer_choices.setMinimumContentsLength(16)
+        self.layer_choices.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.layer_choices.currentIndexChanged.connect(self.choose_layer)
+        column.addWidget(self.layer_choices)
+
+        self.summary = QLabel()
+        self.summary.setTextFormat(Qt.TextFormat.PlainText)
+        self.summary.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.summary.setStyleSheet("background: #202022; border-radius: 6px; padding: 10px; font: 10pt Consolas;")
+        column.addWidget(self.summary)
+
+        self.notice = QLabel()
+        self.notice.setObjectName("inspectorHint")
+        column.addWidget(self.notice)
+
+        self.textures = QListWidget()
+        self.textures.setIconSize(QSize(64, 64))
+        self.textures.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.textures.setTextElideMode(Qt.TextElideMode.ElideMiddle)
+        self.textures.setSpacing(3)
+        self.textures.setVerticalScrollMode(QListWidget.ScrollMode.ScrollPerPixel)
+
+        self.details = QPlainTextEdit()
+        self.details.setReadOnly(True)
+        self.details.setStyleSheet("font: 9pt Consolas;")
+
+        self.tabs = QTabWidget()
+        self.tabs.tabBar().setDrawBase(False)
+        self.tabs.addTab(self.textures, "Textures")
+        self.tabs.addTab(self.details, "Report")
+        column.addWidget(self.tabs, 1)
+
+        self.clear()
+
+    def copy_report(self):
+        QApplication.clipboard().setText(self.details.toPlainText())
 
     def choose_layer(self, index):
         if index < 0 or self.capture_id is None:
@@ -65,15 +96,9 @@ class MaterialInspector(QWidget):
         self.preview.view.page().runJavaScript(f"window.selectInspectorLayer?.(...{arguments});")
 
     def clear(self):
-        self.capture_id = None
-        self.layer_choices.blockSignals(True)
-        self.layer_choices.clear()
-        self.layer_choices.setEnabled(False)
-        self.layer_choices.blockSignals(False)
-        self.details.clear()
-        self.textures.clear()
         self.cached_root = None
         self.documents = []
+        self.setPlainText("Shift-click a model surface to inspect its material.")
 
     def setPlainText(self, text):
         try:
@@ -81,36 +106,56 @@ class MaterialInspector(QWidget):
         except (ValueError, TypeError):
             report = None
 
-        if isinstance(report, dict) and isinstance(report.get("layers"), list):
-            self.layer_choices.blockSignals(True)
-            try:
-                self.layer_choices.clear()
-                self.layer_choices.addItems(report["layers"])
-                self.layer_choices.setCurrentIndex(report["selected"])
-                self.layer_choices.setEnabled(bool(report["layers"]))
-                self.capture_id = report["captureId"]
-            finally:
-                self.layer_choices.blockSignals(False)
-            text = report["text"]
+        if not isinstance(report, dict):
+            report = {}
 
-        self.details.setPlainText(text)
+        layers = report.get("layers", [])
+        self.capture_id = report.get("captureId")
+
+        with QSignalBlocker(self.layer_choices):
+            self.layer_choices.clear()
+            self.layer_choices.addItems(layers)
+            self.layer_choices.setCurrentIndex(report.get("selected", -1))
+
         self.textures.clear()
+        self.tabs.setTabText(0, "Textures")
+        self.details.setPlainText(report.get("text", text))
 
+        self.panel.setVisible(bool(layers))
+        self.hint.setVisible(not layers)
+
+        if not layers:
+            self.hint.setText("No surface here. Shift-click the model to try again." if "layers" in report else text)
+            return
+
+        surface = report.get("surface")
+        if not surface:
+            self.summary.setText("Reload the preview.")
+            self.notice.hide()
+            self.tabs.setCurrentWidget(self.details)
+            return
+
+        mode = "Blend" if surface["transparent"] else "Opaque"
+        if surface["cutoff"] > 0:
+            mode = "Blend + clip" if surface["transparent"] else "Cutout"
+
+        self.summary.setText(f"Shader  {surface['shader']}\nMode  {mode}\nOpacity factor  {surface['opacity']:.3g}")
+
+        fallback = surface.get("fallback")
+        note = fallback or surface.get("approximation")
+
+        self.notice.setVisible(bool(note))
+        self.notice.setText("Fallback in use" if fallback else "Approximate material")
+        self.notice.setToolTip(str(note or ""))
+
+        material_name = surface["name"]
         root = self.preview.model_root
-        if root is None:
-            return
-        root = Path(root).resolve()
 
-        material_name = next(
-            (
-                line.removeprefix("Material: ")
-                for line in text.splitlines()
-                if line.startswith("Material: ")
-            ),
-            None
-        )
-        if not material_name:
+        if not root or not material_name:
+            self.textures.addItem("No cached material available.")
             return
+
+        root = Path(root).resolve()
 
         try:
             if root != self.cached_root:
@@ -162,8 +207,9 @@ class MaterialInspector(QWidget):
             self.textures.addItem("This material has no exported textures.")
             return
 
-        # Show each texture once per role, preserving the order of first use
-        for role, uri in dict.fromkeys(references):
+        unique = dict.fromkeys(references)
+        self.tabs.setTabText(0, f"Textures ({len(unique)})")
+        for role, uri in unique:
             path = (gltf_path.parent / unquote(uri)).resolve()
             item = QListWidgetItem(f"{role}\n{Path(unquote(uri)).name}")
             self.textures.addItem(item)
