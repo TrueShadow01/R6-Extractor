@@ -5,16 +5,18 @@ import re
 from pathlib import Path
 from uuid import uuid4
 
-from PySide6.QtCore import QProcess, QSortFilterProxyModel, QStringListModel, QTemporaryDir, QTimer, Qt, QUrl
+from PySide6.QtCore import QProcess, QTemporaryDir, QTimer, Qt, QUrl
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtWidgets import (
     QAbstractItemView, QComboBox, QFileDialog, QHBoxLayout,
-    QLabel, QLineEdit, QListView, QPushButton,
+    QHeaderView, QLabel, QLineEdit, QTableView, QPushButton,
     QSlider, QVBoxLayout, QWidget
 )
 
 from app_runtime import application_directory
+from desktop.audio_table import AudioTable
 from desktop.processes import WorkerProcess
+from desktop.theme import action_icon
 from src.audio_library import inventory
 from src import game_paths
 
@@ -45,42 +47,112 @@ class AudioTab(QWidget):
         self.search.setPlaceholderText("Search sounds, subtitles, IDs or archives...")
         self.search.setClearButtonEnabled(True)
 
-        self.model = QStringListModel(self)
-        self.proxy = QSortFilterProxyModel(self)
-        self.proxy.setSourceModel(self.model)
-        self.proxy.setFilterCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
+        self.scope = QComboBox()
+        self.scope.addItems(["All sounds", "With labels", "Unnamed"])
 
-        self.list = QListView()
-        self.list.setModel(self.proxy)
-        self.list.setUniformItemSizes(True)
-        self.list.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.archive = QPushButton("Extract from archive...")
+        self.archive.setFlat(True)
+
+        self.model = AudioTable(self)
+
+        self.list = QTableView()
+        self.list.setModel(self.model)
+        self.list.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.list.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.list.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.list.setWordWrap(False)
+        self.list.setShowGrid(False)
+        self.list.verticalHeader().hide()
+        self.list.verticalHeader().setDefaultSectionSize(32)
 
-        self.play = QPushButton("Play")
-        self.seek = QSlider(Qt.Orientation.Horizontal)
-        self.seek.setRange(0, 0)
-        self.format = QComboBox()
-        self.format.addItems(["WAV", "WEM"])
-        self.export = QPushButton("Export selected...")
+        header = self.list.horizontalHeader()
+        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        header.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        header.setHighlightSections(False)
+
+        self.list.setColumnWidth(1, 268)
+        self.list.setColumnWidth(2, 192)
+        self.list.setColumnWidth(3, 104)
+
+        self.list.setStyleSheet("""
+            QTableView {
+                background: #19191b;
+                border: none;
+                selection-background-color: #45351e;
+                selection-color: #ffca73;
+            }
+
+            QHeaderView::section {
+                background: #262628;
+                color: #c1c1c5;
+                border: none;
+                padding: 8px;
+                font-weight: 600;
+            }
+
+            QTableView::item {
+                padding: 0 6px;
+            }
+
+            QTableView::item:hover:!selected {
+                background: #242426;
+            }
+        """)
+
+        self.count = QLabel()
+        self.count.setObjectName("inspectorHint")
+
         self.status = QLabel()
+        self.status.setTextFormat(Qt.TextFormat.PlainText)
         self.status.setWordWrap(True)
 
-        controls = QHBoxLayout()
-        for widget in (self.play, self.seek, self.format, self.export):
-            controls.addWidget(widget)
-        layout = QVBoxLayout(self)
-        layout.addWidget(self.search)
-        layout.addWidget(self.list, 1)
-        layout.addLayout(controls)
-        layout.addWidget(self.status)
+        self.play = QPushButton("Play")
+        self.play.setMinimumWidth(76)
+        self.stop = QPushButton("Stop")
 
-        self.search.textChanged.connect(self.proxy.setFilterFixedString)
+        self.seek = QSlider(Qt.Orientation.Horizontal)
+        self.seek.setRange(0, 0)
+
+        self.clock = QLabel("0:00 / 0:00")
+        self.clock.setStyleSheet("font: 10pt Consolas;")
+
+        self.format = QComboBox()
+        self.format.addItems(["WAV", "WEM"])
+
+        self.export = QPushButton(action_icon("export", "#211909"), "Export selected")
+        self.export.setObjectName("primaryAction")
+
+        filters = QHBoxLayout()
+        filters.addWidget(self.search, 1)
+        filters.addWidget(self.scope)
+        filters.addWidget(self.archive)
+
+        controls = QHBoxLayout()
+        for widget in (self.play, self.stop, self.seek, self.clock, self.format, self.export):
+            controls.addWidget(widget)
+
+        info = QHBoxLayout()
+        info.addWidget(self.count)
+
+        self.status.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        info.addWidget(self.status, 1)
+
+        layout = QVBoxLayout(self)
+        layout.setSpacing(10)
+        layout.addLayout(filters)
+        layout.addWidget(self.list, 1)
+        layout.addLayout(info)
+        layout.addLayout(controls)
+
+        self.search.textChanged.connect(self.filter_sounds)
+        self.scope.currentIndexChanged.connect(self.filter_sounds)
+        self.stop.clicked.connect(self.player.stop)
         self.list.doubleClicked.connect(self.listen)
         self.play.clicked.connect(self.listen)
         self.export.clicked.connect(self.export_selected)
         self.seek.sliderMoved.connect(self.player.setPosition)
-        self.player.durationChanged.connect(lambda value: self.seek.setRange(0, value))
-        self.player.positionChanged.connect(self.seek.setValue)
+        self.player.durationChanged.connect(self.update_time)
+        self.player.positionChanged.connect(self.update_time)
         self.player.playbackStateChanged.connect(self.update_buttons)
         self.player.errorOccurred.connect(lambda _, message: self.status.setText(message))
         self.list.selectionModel().selectionChanged.connect(self.update_buttons)
@@ -93,13 +165,44 @@ class AudioTab(QWidget):
         game_edit.textChanged.connect(lambda: self.timer.start())
         self.update_buttons()
 
+    def filter_sounds(self):
+        self.model.filter(self.search.text(), self.scope.currentIndex())
+        self.update_buttons()
+
+    def update_time(self):
+        def stamp(ms):
+            minutes, seconds = divmod(max(0, ms) // 1000, 60)
+            return f"{minutes}:{seconds:02d}"
+
+        position = self.player.position()
+        duration = self.player.duration()
+
+        self.seek.setMaximum(duration)
+
+        if not self.seek.isSliderDown():
+            self.seek.setValue(position)
+
+        self.clock.setText(f"{stamp(position)} / {stamp(duration)}")
+
     def update_buttons(self, *_):
-        current = self.proxy.mapToSource(self.list.currentIndex()).row()
-        selected = self.list.selectionModel().hasSelection()
-        playing = self.player.playbackState() == QMediaPlayer.PlaybackState.PlayingState
+        current = self.model.source_row(self.list.currentIndex())
+        selection = self.list.selectionModel()
+        selected = sum(block.height() for block in selection.selection())
+        total = self.model.rowCount()
+
+        unit = "sound" if total == 1 else "sounds"
+        self.count.setText(f"{total:,} {unit}  /  {selected:,} selected")
+
+        state = self.player.playbackState()
+        playing = state == QMediaPlayer.PlaybackState.PlayingState
+        idle = self.job is None
+
         self.play.setText("Pause" if playing and current == self.loaded_row else "Play")
-        self.play.setEnabled(self.job is None and selected and current >= 0)
-        self.export.setEnabled(self.job is None and selected)
+        self.play.setEnabled(idle and current >= 0 and selection.isSelected(self.list.currentIndex()))
+        self.stop.setEnabled(state != QMediaPlayer.PlaybackState.StoppedState)
+        self.export.setEnabled(idle and selected > 0)
+        self.format.setEnabled(idle)
+        self.archive.setEnabled(idle)
 
     def unload(self):
         self.player.stop()
@@ -134,7 +237,8 @@ class AudioTab(QWidget):
         self.signature = None
         self.rows = []
         self.stamps = {}
-        self.model.setStringList([])
+        self.model.set_catalog([])
+        self.update_buttons()
         if not archives or not (game / game_paths.REGISTRY_ARCHIVE).is_file():
             self.status.setText("Choose the Siege installation folder in Settings.")
             return
@@ -145,14 +249,12 @@ class AudioTab(QWidget):
                 raise ValueError("Invalid or outdated audio catalog")
 
             names = {path.name for path in archives}
-            labels = []
             for row in rows:
                 if not isinstance(row, list) or len(row) != 4:
                     raise ValueError("Invalid audio row")
                 archive, key, size, label = row
                 if not isinstance(archive, str) or archive not in names or not isinstance(key, str) or not re.fullmatch(r"[0-9A-Fa-f]{16}(?:_[0-9A-Fa-f]{1,16})?", key) or type(size) is not int or size < 12 or not isinstance(label, str):
                     raise ValueError("Invalid audio entry")
-                labels.append(f"{label or 'Unnamed sound'} - {key} - {archive}")
         except (OSError, ValueError, TypeError) as error:
             if indexed_signature == signature:
                 self.status.setText(f"Cannot load the rebuilt audio catalog: {error}")
@@ -161,8 +263,9 @@ class AudioTab(QWidget):
             return
 
         self.signature, self.stamps, self.rows = signature, stamps, rows
-        self.model.setStringList(labels)
-        self.status.setText(f"{len(rows):,} sounds. Double-click to listen.")
+        self.model.set_catalog(rows)
+        self.filter_sounds()
+        self.status.setText("Double-click a sound to listen.")
 
     def start(self, action, argument, on_success):
         process = WorkerProcess(self)
@@ -216,7 +319,7 @@ class AudioTab(QWidget):
 
     def listen(self, *_):
         self.refresh()
-        index = self.proxy.mapToSource(self.list.currentIndex()).row()
+        index = self.model.source_row(self.list.currentIndex())
         if self.job is not None or not 0 <= index < len(self.rows):
             return
 
@@ -232,7 +335,7 @@ class AudioTab(QWidget):
         row = self.rows[index]
 
         def ready():
-            current = self.proxy.mapToSource(self.list.currentIndex()).row()
+            current = self.model.source_row(self.list.currentIndex())
             if not self.isVisible() or current != index or self.game != Path(self.game_edit.text().strip()).resolve():
                 path.unlink(missing_ok=True)
                 return
@@ -247,11 +350,11 @@ class AudioTab(QWidget):
 
     def export_selected(self):
         self.refresh()
-        selected = self.list.selectionModel().selectedIndexes()
+        selected = self.list.selectionModel().selectedRows()
         if self.job is not None or not selected:
             return
 
-        rows = [self.rows[self.proxy.mapToSource(index).row()] for index in selected]
+        rows = [self.rows[self.model.source_row(index)] for index in selected]
         folder = QFileDialog.getExistingDirectory(self, "Export selected sounds", self.settings.audio_export_directory())
         if folder:
             self.settings.set_audio_export_directory(folder)

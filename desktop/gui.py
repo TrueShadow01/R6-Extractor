@@ -121,9 +121,7 @@ class MainWindow(QMainWindow):
         self.audio_tab = AudioTab(self.game_path, self.settings)
         self.asset_tabs.addTab(self.audio_tab, "Audio")
 
-        archive = QPushButton("Extract from archive...")
-        archive.clicked.connect(self.extract_audio)
-        self.audio_tab.layout().addWidget(archive)
+        self.audio_tab.archive.clicked.connect(self.extract_audio)
 
         for index in range(self.asset_tabs.count()):
             self.navigation.addTab(self.asset_tabs.tabText(index))
@@ -151,7 +149,7 @@ class MainWindow(QMainWindow):
         self._add_log_panel(layout)
         self._style_actions()
 
-        self.statusBar().showMessage("Choose the game folder then load operators or select Environment.")
+        self.statusBar().showMessage("Ready")
 
         self.audit_actions = None
         if developer_mode:
