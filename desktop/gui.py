@@ -60,7 +60,7 @@ class MainWindow(QMainWindow):
         self.registry_game_path = None
         self.blender = BlenderIntegration(self)
         self.close_requested = False
-        self.setWindowTitle("R6 Forge Extractor - 1.2.3")
+        self.setWindowTitle("R6 Forge Extractor - 1.3.0")
         self.resize(1250, 780)
 
         root = QWidget()
