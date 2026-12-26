@@ -13,14 +13,6 @@ import { installMaterialInspector } from "./inspector.js";
 
 const status = document.querySelector("#status");
 
-window.addEventListener("error", event => {
-    status.textContent = event.message;
-});
-
-window.addEventListener("unhandledrejection", event => {
-    status.textContent = String(event.reason);
-});
-
 const renderer = new THREE.WebGLRenderer({ antialias: true })
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -215,8 +207,6 @@ renderer.setAnimationLoop(() => {
     renderer.render(scene, camera);
 });
 
-window.r6Audit = { ready: false, error: null };
-
 window.r6Audit.capture = function(view) {
     if (!window.r6Audit.ready) {
         throw new Error("Preview is not ready");
@@ -298,7 +288,12 @@ try {
 
     installEightWeightPreview(loader);
 
-    for (const url of manifest.models) {
+    for (const [index, url] of manifest.models.entries()) {
+        if (window.r6Audit.error) {
+            throw new Error(window.r6Audit.error);
+        }
+
+        status.querySelector("p").textContent = `${manifest.name} - Part ${index + 1} of ${manifest.models.length}`;
         const gltf = await loader.loadAsync(url);
         applySiegeMaterials(gltf);
         await applySiegeClothing(gltf, url, renderer.capabilities.getMaxAnisotropy());
@@ -327,16 +322,20 @@ try {
     frameModel();
     installPreviewReload(camera, controls, manifest.models);
 
-    window.r6Audit.ready = true;
     installMaterialInspector(renderer, camera, model);
+    if (window.r6Audit.error) {
+        throw new Error(window.r6Audit.error);
+    }
+
+    window.r6Audit.ready = true;
     delete status.dataset.state;
     status.textContent = `${manifest.name} · Left Click drag: orbit · Right Click drag: pan · Mouse Wheel: zoom`;
     if (manifest.focus) {
         status.textContent = manifest.name;
     }
 } catch (error) {
-    status.dataset.state = "error";
-    window.r6Audit.error = String(error);
-    status.textContent = `Preview failed: ${error.message}`;
+    if (!window.r6Audit.error) {
+        window.r6Audit.fail(error);
+    }
     console.error(error);
 }

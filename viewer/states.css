@@ -1,0 +1,101 @@
+body:has(#status[data-state]) {
+    margin: 0;
+    background: #19191b;
+    color-scheme: dark;
+    font: 14px/1.55 "Segoe UI", sans-serif;
+}
+
+body:has(#status[data-state]) canvas, body:has(#status[data-state="loading"]) #toolbar {
+    visibility: hidden;
+}
+
+#status[data-state] {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    bottom: auto;
+    transform: translate(-50%, -50%);
+    box-sizing: border-box;
+    width: min(440px, 100% - 40px);
+    max-height: calc(100% - 32px);
+    overflow: auto;
+    overflow-wrap: anywhere;
+    pointer-events: auto;
+    text-align: center;
+    font-size: 14px;
+    color: #bdbdc4;
+    background: transparent;
+    border: 0;
+    padding: 8px;
+}
+
+#status[data-state]::before {
+    content: "";
+    display: block;
+    margin: 0 auto 18px;
+    width: 52px;
+    height: 52px;
+    border-radius: 15px;
+    background: #352b1e center / 30px no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23ffbf52' stroke-width='1.5' stroke-linejoin='round'%3E%3Cpath d='M12 2 3 7v10l9 5 9-5V7L12 2ZM3 7l9 5 9-5M12 12v10M7.5 4.5l9 5'/%3E%3C/svg%3E");
+}
+
+#status[data-state="error"]::before {
+    content: "!";
+    background: #402528;
+    color: #ffa3a3;
+    font: 600 26px/52px "Segoe UI", sans-serif;
+}
+
+#status h1 {
+    margin: 0 0 10px;
+    color: #f4f4f3;
+    font-size: clamp(20px, 4vw, 26px);
+    font-weight: 600;
+    line-height: 1.25;
+}
+
+#status p {
+    margin: 0;
+    white-space: pre-line;
+}
+
+#status footer {
+    margin-top: 24px;
+    color: #adadb5;
+    font-size: 12px;
+}
+
+#status kbd {
+    display: inline-block;
+    margin: 4px;
+    padding: 2px 7px;
+    border: 1px solid #444448;
+    border-radius: 5px;
+    background: #28282b;
+    color: #ececee;
+    font: inherit;
+}
+
+#status[data-state="loading"]::after {
+    content: "";
+    display: block;
+    width: 160px;
+    height: 3px;
+    margin: 24px auto 0;
+    border-radius: 3px;
+    background: #ffb949;
+    animation: pulse 1.3s ease-in-out infinite alternate;
+}
+
+@keyframes pulse {
+    from {
+        transform: scaleX(0.3);
+        opacity: 0.5;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    #status[data-state="loading"]::after {
+        animation: none;
+    }
+}

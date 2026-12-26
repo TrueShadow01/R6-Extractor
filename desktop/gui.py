@@ -386,6 +386,7 @@ class MainWindow(QMainWindow):
 
         self.registry_game_path = Path(self.game_path.text().strip()).resolve()
         self.asset_tabs.set_registry(operators, outfits)
+        self.show_asset()
         message = f"Loaded {len(operators)} operators and {len(outfits)} Elite outfits."
         self.log.appendPlainText(message)
         self.statusBar().showMessage(message)
@@ -417,11 +418,15 @@ class MainWindow(QMainWindow):
         self.ik_checkbox.setEnabled(not busy and not isinstance(asset, (Gadget, EnvironmentAsset)))
 
         if asset is None:
-            self.details.clear()
-            self.preview.setText("Select an operator")
+            if self.asset_tabs.is_environment():
+                self.preview.show_state("Select a Prop", "Choose an Item from the Environment list.")
+            elif self.asset_tabs.operators.count():
+                self.preview.show_state("Select an Operator", "Choose an Operator, then pick an Outfit or Gadget below the Preview.")
+            else:
+                self.preview.show_welcome()
             return
 
-        self.preview.setText(f"{asset.name}\n\nClick Load Preview.")
+        self.preview.show_state(asset.name, "Choose Load Preview to view this model in 3D.")
 
         if isinstance(asset, EnvironmentAsset):
             lines = [
