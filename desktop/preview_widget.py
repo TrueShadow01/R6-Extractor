@@ -149,7 +149,7 @@ class PreviewWidget(QWidget):
         if state == "idle":
             hints = """
                 <footer>
-                    <kdb>F</kbd> Fit model &nbsp;
+                    <kbb>F</kbd> Fit model &nbsp;
                     <kbd>Shift + Click</kbd> Inspect material
                 </footer>
             """

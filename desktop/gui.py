@@ -418,6 +418,7 @@ class MainWindow(QMainWindow):
         self.ik_checkbox.setEnabled(not busy and not isinstance(asset, (Gadget, EnvironmentAsset)))
 
         if asset is None:
+            self.details.clear()
             if self.asset_tabs.is_environment():
                 self.preview.show_state("Select a Prop", "Choose an Item from the Environment list.")
             elif self.asset_tabs.operators.count():
@@ -426,7 +427,9 @@ class MainWindow(QMainWindow):
                 self.preview.show_welcome()
             return
 
-        self.preview.show_state(asset.name, "Choose Load Preview to view this model in 3D.")
+        root = self.preview.model_root
+        if root is None or root.parent.name != f"{asset.uid:016X}":
+            self.preview.show_state(asset.name, "Choose Load Preview to view this model in 3D.")
 
         if isinstance(asset, EnvironmentAsset):
             lines = [
