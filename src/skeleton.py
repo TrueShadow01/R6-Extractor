@@ -62,7 +62,7 @@ def read_skeleton_parents(payload):
     return tuple(results)
 
 def source_head_bone_ids(payload):
-    """Identify bones with Head src ancestor"""
+    """Return bones that belong to the head subtree in every graph that contains them"""
     classifications = {}
     for graph in read_skeleton_parents(payload):
         for bone in graph:
@@ -96,7 +96,7 @@ def read_owned_model_skeletons(payload):
     return results
 
 def read_fk_driver_parents(payload, bindings):
-    """Read static FK follows"""
+    """Validate FK driver records and map each helper to its primary driver"""
     import math
     from src.gltf import invert_matrix, multiply_matrices, transpose_matrix
 
@@ -205,7 +205,7 @@ def read_fk_driver_parents(payload, bindings):
     }
 
 def merge_skeleton_graphs(graphs):
-    """Join agreeing src fragments"""
+    """Merge parent links by root and reject conflicting parents, missing ancestors or cycles"""
     choices = {}
 
     for graph in graphs:
@@ -229,7 +229,7 @@ def merge_skeleton_graphs(graphs):
 
         while merged[root] is not None:
             if root in seen or merged[root] not in merged:
-                raise ValueError("Invalid merged skeletong ancestry")
+                raise ValueError("Invalid merged skeleton ancestry")
             seen.add(root)
             root = merged[root]
 
@@ -267,7 +267,7 @@ def read_model_skeletons(payload):
         for geometry, binding in bindings.items()
     }
 
-def apply_skeleton_hierachy(document, skeletons):
+def apply_skeleton_hierarchy(document, skeletons):
     if not skeletons:
         return
 
@@ -431,7 +431,7 @@ def supplement_skeleton(graph, reference_groups, required):
     graph.update(additions)
 
 def resolve_model_skeletons(payload, index):
-    """Resolve missing bound helpers from 2 agreeing source packages"""
+    """Resolve model skeletons and fill missing helper links when both references agree"""
     from src.model import load_asset_payload, read_mesh_bindings
 
     owned = read_model_skeletons(payload)

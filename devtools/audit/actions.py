@@ -1,14 +1,11 @@
 """Developer-only audit actions for the desktop window"""
 
-# Шифрование Ubisoft в конце концов падёт.
-
-import codecs
 import json
 from pathlib import Path
 
-from PySide6.QtCore import QProcess, Qt
+from PySide6.QtCore import QProcess
 
-from app_runtime import application_directory,  worker_arguments, worker_executable
+from app_runtime import application_directory
 
 class AuditActions:
     def __init__(self, window):
@@ -46,14 +43,10 @@ class AuditActions:
 
         arguments = [str(game)]
         if not all_operators:
-            if w.asset_tabs.currentWidget() is w.environment_list:
+            operator = w.asset_tabs.selected_operator()
+            if operator is None:
                 w.report_error("Select an operator in the Operators tab first")
                 return
-            item = w.operators.currentItem()
-            if item is None:
-                w.report_error("Select an operator first")
-                return
-            operator = item.data(Qt.ItemDataRole.UserRole)
             arguments += ["--operators", operator.name]
 
         report_path = self.folder / "audit.json"
@@ -70,25 +63,14 @@ class AuditActions:
             w.report_error("Cannot prepare audit: " + str(error))
             return
 
-        process = QProcess(w)
-        self.process = process
-        w.export_process = process
-        w.export_decoder = codecs.getincrementaldecoder("utf-8")("replace")
-
-        process.setWorkingDirectory(str(application_directory()))
-        process.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
-        process.readyReadStandardOutput.connect(w.read_export_output)
-        process.finished.connect(self.finished)
-        process.errorOccurred.connect(self.failed_to_start)
-
-        w.set_export_busy(True)
+        self.process = w.prepare_process(self.finished, application_directory(), failed=self.failed_to_start)
         self.selected.setEnabled(False)
         self.all.setEnabled(False)
         self.stop.setEnabled(True)
 
         w.log.appendPlainText("Starting operator material audit...")
         w.statusBar().showMessage("Audit running. Progress is shown in the log.")
-        process.start(worker_executable(), worker_arguments("audit", arguments))
+        self.process.start_worker("audit", arguments)
 
     def request_stop(self):
         if self.process is None:
@@ -103,22 +85,16 @@ class AuditActions:
         self.window.statusBar().showMessage("Stopping audit after the current operator...")
         self.window.log.appendPlainText("Stop requested. Waiting for the current operator.")
 
-    def failed_to_start(self, error):
-        if self.process is not None and error == QProcess.ProcessError.FailedToStart:
-            self.finish(False, "Audit could not start: " + self.process.errorString())
+    def failed_to_start(self, message):
+        if self.process is not None:
+            self.finish(False, "Audit could not start: " + message)
 
     def finished(self, exit_code, exit_status):
         if self.process is None:
             return
 
-        w = self.window
-        w.read_export_output()
-        tail = w.export_decoder.decode(b"", final=True)
-        if tail:
-            w.log.insertPlainText(tail)
-
         if exit_status != QProcess.ExitStatus.NormalExit:
-            self.finish(False, "Audti worker crashed. See log.")
+            self.finish(False, "Audit worker crashed. See log.")
             return
 
         try:

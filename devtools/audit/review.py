@@ -7,13 +7,12 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QUrl, QTimer
+from PySide6.QtCore import QUrl, QTimer
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QHBoxLayout,
     QLabel, QListWidget, QMessageBox,
     QPushButton, QTextBrowser, QTextEdit,
-    QVBoxLayout, QWidget, QLabel,
-    QLineEdit
+    QVBoxLayout, QWidget, QLineEdit
 )
 
 from app_runtime import application_directory

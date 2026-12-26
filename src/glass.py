@@ -1,3 +1,5 @@
+"""Select intact glass geometry and apply lens preview settings"""
+
 import math
 import hashlib
 import struct

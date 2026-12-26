@@ -18,7 +18,7 @@ from PySide6.QtWebEngineWidgets import QWebEngineView
 from PySide6.QtWebChannel import QWebChannel
 
 from app_runtime import resource_directory
-from desktop.preview_cache import CacheLease
+from desktop.preview_cache import CacheLease, read_preview_manifest
 
 class MaterialBridge(QObject):
     material_selected = Signal(str)
@@ -28,8 +28,9 @@ class MaterialBridge(QObject):
         self.material_selected.emit(text)
 
 class PreviewWidget(QWidget):
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, *, focus=False):
         super().__init__(parent)
+        self.focus = focus
         self.viewer_root = resource_directory() / "viewer"
         self.model_root = None
         self.cache_lease = None
@@ -44,8 +45,9 @@ class PreviewWidget(QWidget):
         self.web_channel = QWebChannel(self.view.page())
         self.web_channel.registerObject("materialBridge", self.material_bridge)
         self.view.page().setWebChannel(self.web_channel)
-        self.view.page().setBackgroundColor(QColor("#24282d"))
-        self.view.setStyleSheet("background-color: #24282d;")
+        self.view.page().setBackgroundColor("#19191b")
+        self.view.setStyleSheet("background-color: #19191b;")
+        self.state_css = (self.viewer_root / "states.css").read_text(encoding="utf-8")
         self.show_welcome()
         layout.addWidget(self.label)
         layout.addWidget(self.view, 1)
@@ -126,275 +128,54 @@ class PreviewWidget(QWidget):
             self.reload_timer.start()
 
     def show_welcome(self):
-        self.preparing = False
+        self.show_state("Model Preview", "Choose Load Operators to browse the roster or open Environment to explore Props and shared Gadgets.")
+
+    def _release_preview(self):
+        self.manifest = None
+        self.model_root = None
+
+        if self.cache_lease is not None:
+            self.cache_lease.close()
+            self.cache_lease = None
+
+    def show_state(self, title, message, *, state="idle"):
+        self._release_preview()
+        self.setAutoFillBackground(False)
+        self.preparing = state == "loading"
         self.label.hide()
-        self.view.setHtml("""
-            <!doctype html>
-            <html>
-                <head>
-                    <meta charset="utf-8">
-                    <meta name="viewport" content="width=device-width, initial-scale=1">
-                    <style>
-                        :root {
-                            color-scheme: dark;
-                        }
 
-                        * {
-                            box-sizing: border-box;
-                        }
+        hints = ""
 
-                        body {
-                            margin: 0;
-                            min-height: 100vh;
-                            display: grid;
-                            place-items: center;
-                            padding: clamp(20px, 5vw, 48px);
-                            background: #1c2129;
-                            color: #e8edf4;
-                            font: 14px / 1.5 "Segoe UI", sans-serif;
-                        }
+        if state == "idle":
+            hints = """
+                <footer>
+                    <kbd>F</kbd> Fit model &nbsp;
+                    <kbd>Shift + Click</kbd> Inspect material
+                </footer>
+            """
 
-                        main {
-                            width: min(100%, 560px);
-                        }
-
-                        .brand {
-                            display: flex;
-                            align-items: center;
-                            gap: 10px;
-                            margin-bottom: 28px;
-                            color: #aab7c8;
-                            font-size: 11px;
-                            font-weight: 600;
-                            letter-spacing: 2px;
-                            text-transform: uppercase;
-                        }
-
-                        .badge {
-                            display: grid;
-                            place-items: center;
-                            width: 36px;
-                            height: 36px;
-                            border: 1px solid #37635f;
-                            border-radius: 10px;
-                            background: #223e40;
-                            color: #6edbd1;
-                            letter-spacing: 0;
-                            font-size: 14px;
-                        }
-
-                        h1 {
-                            margin: 0 0 12px;
-                            font-size: 26px;
-                            font-weight: 600;
-                            line-height: 1.3;
-                        }
-
-                        .intro {
-                            margin: 0 0 28px;
-                            max-width: 440px;
-                            color: #aab7c8;
-                            line-height: 1.65;
-                        }
-
-                        ol {
-                            margin: 0;
-                            padding: 0;
-                            list-style: none;
-                            border: 1px solid #354050;
-                            border-radius: 12px;
-                            overflow: hidden;
-                            background: #202630;
-                        }
-
-                        li {
-                            display: grid;
-                            grid-template-columns: 28px minmax(0, 1fr);
-                            gap: 14px;
-                            padding: 17px 20px;
-                        }
-
-                        li + li {
-                            border-top: 1px solid: #303947;
-                        }
-
-                        .number {
-                            display: grid;
-                            place-items: center;
-                            align-self: start;
-                            width: 28px;
-                            height: 28px;
-                            border-radius: 8px;
-                            background: #293540;
-                            color: #6edbd1;
-                            font-size: 12px;
-                            font-weight: 600;
-                        }
-
-                        h2 {
-                            margin: 0 0 3px;
-                            font-size: 14px;
-                            font-weight: 600;
-                        }
-
-                        li p {
-                            margin: 0;
-                            color: #94a3b8;
-                            font-size: 13px;
-                        }
-
-                        strong {
-                            color: #c7d2e1;
-                            font-weight: 600;
-                        }
-
-                        footer {
-                            margin-top: 20px;
-                            padding-left: 2px;
-                            color: #94a3b8;
-                            font-size: 12px;
-                        }
-
-                        @media (max-width: 360px) {
-                            li {
-                                padding: 14px;
-                                gap: 10px;
-                            }
-
-                            .brand {
-                                margin-bottom: 20px;
-                            }
-                        }
-                    </style>
-                </head>
-                <body>
-                    <main>
-                    <div class="brand">
-                        <span class="badge" aria-hidden="true">R6</span>
-                        Forge Extractor
-                    </div>
-
-                    <h1>Getting started</h1>
-                    <p class="intro">
-                        Preview default appearances, inspect materials and export models for Blender.
-                    </p>
-
-                    <ol aria-label="Getting started">
-                        <li>
-                            <span class="number" aria-hidden="true">01</span>
-                            <div>
-                                <h2>Connect your game</h2>
-                                <p>Choose your Siege folder in <strong>Settings</strong>.
-                                Already configured? Go to step 2.</p>
-                            </div>
-                        </li>
-                        <li>
-                            <span class="number" aria-hidden="true">02</span>
-                            <div>
-                                <h2>Explore the model</h2>
-                                <p>Click <strong>Load Preview</strong>.
-                                Shift-click a surface to inspect its material.</p>
-                            </div>
-                        </li>
-                    </ol>
-
-                    <footer>
-                        First previews take longer. Cached previews load faster.
-                    </footer>
-                    </main>
-                </body>
-            </html>
-        """)
-
-    def show_state(self, title, message, *, loading=False):
-        self.preparing = loading
-        self.label.hide()
-        progress = '<progress aria-label="Preparing preview"></progress>' if loading else ""
         self.view.setHtml(f"""
             <!doctype html>
             <html lang="en">
                 <head>
                     <meta charset="utf-8">
-                    <style>
-                        :root {{
-                            color-scheme: dark;
-                        }}
-
-                        * {{
-                            box-sizing: border-box;
-                        }}
-
-                        body {{
-                            margin: 0;
-                            min-height: 100vh;
-                            display: grid;
-                            place-items: center;
-                            padding: 24px;
-                            background: #24282d;
-                            color: #e8edf4;
-                            font: 14px / 1.5 "Segoe UI", sans-serif;
-                        }}
-
-                        main {{
-                            width: min(100%, 440px);
-                            padding: 28px;
-                            border: 1px solid #354050;
-                            border-radius: 12px;
-                            background: #202630;
-                        }}
-
-                        h1 {{
-                            margin: 0 0 10px;
-                            font-size: 22px;
-                            font-weight: 600;
-                        }}
-
-                        p {{
-                            margin: 0;
-                            color: #aab7c8;
-                            white-space: pre-line;
-                            overflow-wrap: anywhere;
-                        }}
-
-                        progress {{
-                            display: block;
-                            width: 100%;
-                            height: 6px;
-                            margin-top: 24px;
-                            accent-color: #42c8bd;
-                        }}
-                    </style>
+                    <style>{self.state_css}</style>
                 </head>
                 <body>
-                    <main>
+                    <main id="status" data-state="{escape(state)}" role="status">
                         <h1>{escape(str(title))}</h1>
                         <p>{escape(str(message))}</p>
-                        {progress}
+                        {hints}
                     </main>
                 </body>
             </html>
         """)
 
-    def setText(self, text):
-        title, _, message = str(text).partition("\n\n")
-        self.show_state(
-            title,
-            message or "Choose an operator from the list, then click Load Preview."
-        )
-
     def show_loading(self, name):
-        self.show_state(
-            f"Preparing {name}",
-            "Preparing Geometry and Textures.\n"
-            "The first preview can take longer. Cached previews load faster.",
-            loading=True
-        )
+        self.show_state(f"Preparing {name}", "Checking the Preview Cache and preparing the Model Files.", state="loading")
 
     def show_failure(self, message):
-        self.show_state(
-            "Preview could not load",
-            f"{message}\n\nCheck the log, then click Load Preview to try again."
-        )
+        self.show_state("Could not prepare Preview", f"{message}\nUse Load Preview to try again.", state="error")
     
     def load_manifest(self, path):
         lease = CacheLease(Path(path).resolve().parent)
@@ -411,26 +192,29 @@ class PreviewWidget(QWidget):
 
     def _load_manifest(self, path):
         path = Path(path).resolve()
-        document = json.loads(path.read_text(encoding="utf-8"))
+        document = read_preview_manifest(path, check_resources=False)
         root = path.parent
-
-        models = []
-        for relative in document["models"]:
-            model = (root / relative).resolve()
-            if not model.is_relative_to(root) or not model.is_file():
-                raise ValueError(f"Invalid preview model: {relative}")
-            models.append(f"/{self.token}/model/{quote(relative, safe='/')}")
-
-        if not models:
-            raise ValueError("Preview contains no models")
+        models = [
+            f"/{self.token}/model/{quote(relative, safe='/')}"
+            for relative in document["models"]
+        ]
 
         self.model_root = root
         self.manifest = {
             "name": document["operator_name"],
+            "focus": self.focus,
             "models": models
         }
-        self.label.setText(f"{document['operator_name']} - basic glTF material preview")
-        self.label.show()
+        if not self.focus:
+            self.label.setText(f"{document['operator_name']} - basic glTF material preview")
+            self.label.show()
+
+        if self.focus:
+            palette = self.palette()
+            palette.setColor(self.backgroundRole(), QColor("#bfbdba"))
+            self.setPalette(palette)
+            self.setAutoFillBackground(True)
+
         self.preparing = False
         port = self.server.server_address[1]
         self.view.load(QUrl(f"http://127.0.0.1:{port}/{self.token}/viewer/index.html"))
@@ -446,7 +230,7 @@ class PreviewWidget(QWidget):
         try:
             signature = self.viewer_signature()
         except OSError:
-            return # An editor my briefly replace a file during saving
+            return # An editor may briefly remove the file while saving
 
         if signature != self.observed_signature:
             self.observed_signature = signature
@@ -481,6 +265,4 @@ class PreviewWidget(QWidget):
     def shutdown(self):
         self.server.shutdown()
         self.server.server_close()
-        if self.cache_lease is not None:
-            self.cache_lease.close()
-            self.cache_lease = None
+        self._release_preview()

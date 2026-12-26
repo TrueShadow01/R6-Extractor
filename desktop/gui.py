@@ -1,36 +1,36 @@
-"""Basic Desktop UI for browsing default operator registry entries"""
+"""Browse, preview and export Siege models and audio in the desktop app"""
 
 import sys
-import codecs
-import re
-import json
+import sqlite3
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QThread, Signal, QProcess, QSettings
-from PySide6.QtGui import QTextCursor, QIcon, QColor, QPalette, QFont
+from PySide6.QtCore import Qt, QProcess, QTimer
+from PySide6.QtGui import QTextCursor, QIcon
 from PySide6.QtWidgets import (
-    QApplication, QFileDialog, QLabel, QLineEdit, QListWidget,
-    QListWidgetItem, QMainWindow, QPlainTextEdit, QPushButton,
-    QHBoxLayout, QVBoxLayout, QSplitter, QTabWidget, QWidget,
-    QCheckBox, QMessageBox, QComboBox, QInputDialog
+    QApplication, QFileDialog, QLabel, QLineEdit, QMainWindow,
+    QPlainTextEdit, QPushButton, QHBoxLayout, QVBoxLayout,
+    QSplitter, QTabWidget, QWidget, QCheckBox,
+    QTabBar, QFrame, QSizePolicy, QMessageBox,
+    QInputDialog,
 )
 
-from src.operator_registry import read_operator_registry
-from src.elite_skins import EliteOutfit, read_elite_outfits
-from src.model import operator_model_jobs
-from src.environment import ENVIRONMENT_GROUPS, EnvironmentAsset
-from src.gadgets import Gadget, GADGETS, validate_gadget
+from src.elite_skins import EliteOutfit
+from desktop.model_export import ModelExport
+from src.environment import EnvironmentAsset
+from src.gadgets import Gadget
+from desktop.asset_browser import AssetBrowser
+from src import game_paths
 from desktop.audio_tab import AudioTab
 from desktop.preview_widget import PreviewWidget
-from desktop.preview_cache import CacheLease, clean_preview_cache
+from desktop.preview_cache import CacheLease, cache_root
 from desktop.material_inspector import MaterialInspector
-from app_runtime import (
-    worker_arguments,
-    worker_executable,
-    application_directory,
-    resource_directory,
-    external_program_environment
-)
+from desktop.theme import STYLE_NAME, action_icon, apply_modern_theme
+from desktop.workers import CacheCleaner, RegistryLoader
+from desktop.processes import WorkerProcess
+from desktop.blender_integration import DEFAULT_BLENDER, BlenderIntegration
+from desktop.settings import DesktopSettings
+from desktop.settings_dialog import SettingsDialog
+from app_runtime import application_directory, resource_directory
 
 class LogOutput(QPlainTextEdit):
     def appendPlainText(self, text):
@@ -49,73 +49,60 @@ class LogOutput(QPlainTextEdit):
         self.setTextCursor(cursor)
         self.ensureCursorVisible()
 
-class RegistryLoader(QThread):
-    loaded = Signal(object, object, str)
-    failed = Signal(object)
-
-    def __init__(self, archive, parent=None):
-        super().__init__(parent)
-        self.archive = archive
-
-    def run(self):
-        try:
-            operators = read_operator_registry(self.archive)
-            try:
-                outfits = read_elite_outfits(self.archive.parent)
-            except (OSError, ValueError) as error:
-                self.loaded.emit(operators, (), f"Elite outfits unavailable: {error}")
-            else:
-                self.loaded.emit(operators, outfits, "")
-        except Exception as error:
-            self.failed.emit(f"{type(error).__name__}: {error}")
-
-class CacheCleaner(QThread):
-    def __init__(self, options, parent=None):
-        super().__init__(parent)
-        self.options = options
-        self.result = None
-
-    def run(self):
-        try:
-            self.result = clean_preview_cache(**self.options)
-        except Exception as error:
-            self.result = {
-                "count": 0,
-                "bytes": 0,
-                "skipped": 0,
-                "errors": [str(error)]
-            }
-
 class MainWindow(QMainWindow):
     def __init__(self, *, developer_mode=False):
         super().__init__()
-        audio_menu = self.menuBar().addMenu("Audio")
-        audio_menu.addAction("Extract from archive...", self.extract_audio)
-        self.settings = QSettings("R6ForgeExtractor", "Desktop")
+        self.settings = DesktopSettings()
         self.worker = None
         self.preview_job_lease = None
         self.export_process = None
-        self.elites_by_operator = {}
+        self.model_export = None
         self.registry_game_path = None
-        self.complete_exports = self.load_completed_exports()
-        self.blender_path = Path(r"C:\Program Files\Blender Foundation\Blender 4.5\blender.exe")
+        self.blender = BlenderIntegration(self)
         self.close_requested = False
-        self.setWindowTitle("R6 Forge Extractor - 1.2.3")
+        self.setWindowTitle("R6 Forge Extractor - 1.3.0")
         self.resize(1250, 780)
 
         root = QWidget()
         layout = QVBoxLayout(root)
+        layout.setContentsMargins(8, 6, 8, 4)
+        layout.setSpacing(6)
         self.setCentralWidget(root)
 
-        toolbar = self._build_toolbar()
-        layout.addLayout(toolbar)
-        self._add_settings_panel(layout)
+        header = self._build_toolbar()
+        layout.addLayout(header)
 
-        self._add_blender_options(toolbar, layout)
+        self._build_settings_dialog()
 
-        self.asset_tabs = self._build_asset_tabs()
+        dock = QFrame()
+        dock.setObjectName("focusDock")
 
-        self.preview = PreviewWidget(self)
+        actions = QHBoxLayout(dock)
+        actions.setContentsMargins(9, 8, 9, 8)
+        actions.setSpacing(5)
+
+        self.asset_tabs = AssetBrowser()
+        self.asset_tabs.asset_changed.connect(self.show_asset)
+
+        self.asset_tabs.operator_page.layout().insertWidget(0, self.load)
+        self.asset_tabs.tabBar().hide()
+
+        self.asset_tabs.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
+        self.asset_tabs.setMinimumWidth(220)
+
+        self.preview = PreviewWidget(self, focus=True)
+
+        actions.addWidget(self.asset_tabs.asset_selector)
+        actions.addWidget(self.preview_button)
+        actions.addWidget(self.open_button)
+
+        self._add_blender_options(actions, layout)
+
+        actions.addWidget(self.export_button)
+
+        self.preview.layout().addWidget(dock, 0, Qt.AlignmentFlag.AlignHCenter)
+        self.preview.layout().setContentsMargins(0, 0, 0, 12)
+
         QApplication.instance().aboutToQuit.connect(self.preview.shutdown)
 
         inspector = self._build_inspector_tabs()
@@ -124,119 +111,165 @@ class MainWindow(QMainWindow):
         panels.addWidget(self.asset_tabs)
         panels.addWidget(self.preview)
         panels.addWidget(inspector)
-        panels.setSizes([230, 650, 340])
+
+        panels.setChildrenCollapsible(False)
+        panels.setStretchFactor(1, 1)
+        panels.setSizes([255, 670, 305])
+
         layout.addWidget(panels, 1)
 
-        self.audio_tab = AudioTab(self.game_path)
+        self.audio_tab = AudioTab(self.game_path, self.settings)
         self.asset_tabs.addTab(self.audio_tab, "Audio")
+
+        self.audio_tab.archive.clicked.connect(self.extract_audio)
+
+        for index in range(self.asset_tabs.count()):
+            self.navigation.addTab(self.asset_tabs.tabText(index))
+
+        self.navigation.currentChanged.connect(self.asset_tabs.setCurrentIndex)
+        self.asset_tabs.currentChanged.connect(self.navigation.setCurrentIndex)
 
         def switch_workspace():
             audio = self.asset_tabs.currentWidget() is self.audio_tab
+
             self.preview.setVisible(not audio)
-            inspector.setVisible(not audio)
-            for button in (
-                self.load, self.preview_button, self.export_button,
-                self.open_button, self.blender_options_button
-            ):
-                button.setVisible(not audio)
+            self.inspect_button.setVisible(not audio)
+
+            inspector.setVisible(not audio and self.inspect_button.isChecked())
+
+            self.asset_tabs.asset_selector.setVisible(self.asset_tabs.currentWidget() is self.asset_tabs.operator_page)
 
             self.blender_options_panel.setVisible(not audio and self.blender_options_button.isChecked())
 
         self.asset_tabs.currentChanged.connect(switch_workspace)
+        self.inspect_button.toggled.connect(switch_workspace)
+
+        switch_workspace()
 
         self._add_log_panel(layout)
+        self._style_actions()
 
-        self.statusBar().showMessage("Choose the game folder then load operators or select Environment.")
+        self.statusBar().showMessage("Ready")
 
         self.audit_actions = None
         if developer_mode:
             from devtools.audit.actions import AuditActions
             self.audit_actions = AuditActions(self)
 
+    def _style_actions(self):
+        self.navigation.setObjectName("workspaceTabs")
+        self.navigation.setDrawBase(False)
+        self.asset_tabs.team.setDrawBase(False)
+
+        self.load.setIcon(action_icon("operators"))
+        self.export_button.setIcon(action_icon("export", "#211909"))
+
+        for button, name in (
+            (self.preview_button, "preview"),
+            (self.open_button, "open"),
+            (self.blender_options_button, "options"),
+            (self.inspect_button, "inspector"),
+            (self.settings_button, "settings"),
+            (self.log_toggle, "log"),
+            (self.copy_log_button, "copy"),
+        ):
+            button.setIcon(action_icon(name))
+            button.setFlat(True)
+
     def _build_toolbar(self) -> QHBoxLayout:
         self.load = QPushButton("Load Operators")
         self.load.clicked.connect(self.load_registry)
+
         self.preview_button = QPushButton("Load Preview")
         self.preview_button.clicked.connect(self.load_preview)
-        self.export_button = QPushButton("Export selected Operator")
+
+        self.export_button = QPushButton("Export")
+        self.export_button.setObjectName("primaryAction")
         self.export_button.clicked.connect(self.export_selected)
-        self.open_button = QPushButton("Open in Blender")
-        self.open_button.clicked.connect(self.open_in_blender)
+
+        self.open_button = QPushButton("Open")
+        self.open_button.setToolTip("Open in Blender")
+        self.open_button.setAccessibleName("Open in Blender")
+        self.open_button.clicked.connect(self.blender.open_model)
 
         self.settings_button = QPushButton("Settings")
-        self.settings_button.setCheckable(True)
+        self.settings_button.setShortcut("Ctrl+,")
         self.settings_button.setToolTip("Paths, Asset Index and Maintenance")
 
+        brand = QLabel('<span style="color:#ffb949">R6</span>&nbsp; Forge Extractor')
+        brand.setObjectName("focusBrand")
+
+        self.navigation = QTabBar()
+        self.navigation.setExpanding(False)
+
+        self.inspect_button = QPushButton("Inspector")
+        self.inspect_button.setCheckable(True)
+
         toolbar = QHBoxLayout()
-        toolbar.addWidget(self.load)
+        toolbar.addWidget(brand)
         toolbar.addStretch()
-        toolbar.addWidget(self.preview_button)
-        toolbar.addWidget(self.export_button)
-        toolbar.addWidget(self.open_button)
+        toolbar.addWidget(self.navigation)
+        toolbar.addStretch()
+        toolbar.addWidget(self.inspect_button)
         toolbar.addWidget(self.settings_button)
         return toolbar
 
-    def _add_settings_panel(self, layout: QVBoxLayout) -> None:
-        self.settings_panel = QWidget()
-        settings_layout = QVBoxLayout(self.settings_panel)
-        settings_layout.setContentsMargins(0, 8, 0, 8)
+    def _build_settings_dialog(self):
+        dialog = self.settings_dialog = SettingsDialog(self)
 
-        try:
-            from config import GAME_DIR
-            default_game = str(GAME_DIR)
-        except ImportError:
-            default_game = ""
+        general = dialog.page(
+            "General", "Rainbow Six Siege",
+            f"Choose the folder containing {game_paths.REGISTRY_ARCHIVE}. "
+            "After changing folders, reload the operators."
+        )
 
-        self.game_path = QLineEdit()
-        self.game_path.setPlaceholderText("Rainbow Six Siege Installation Folder")
-        self.game_path.setText(self.settings.value("game_directory", default_game, type=str))
-        self.game_path.textChanged.connect(lambda text: self.settings.setValue("game_directory", text.strip()))
+        self.game_path, self.browse = dialog.path_row(
+            general, self.settings.game_directory(),
+            self.settings.set_game_directory, self.choose_folder, folder=True
+        )
 
-        self.browse = QPushButton("Browse...")
-        self.browse.clicked.connect(self.choose_folder)
+        self.index_button = dialog.action(
+            general, "Build / Update Asset Index", self.build_asset_index
+        )
 
-        game_row = QHBoxLayout()
-        game_row.addWidget(QLabel("Game Folder"))
-        game_row.addWidget(self.game_path, 1)
-        game_row.addWidget(self.browse)
-        settings_layout.addLayout(game_row)
+        blender = dialog.page(
+            "Blender", "Blender 4.5",
+            "Choose blender.exe to open exported models and install the R6 add-on."
+        )
 
-        self.blender_edit = QLineEdit()
-        self.blender_edit.setPlaceholderText("Path to Blender 4.5 blender.exe")
-        self.blender_edit.setText(self.settings.value("blender_executable", str(self.blender_path)))
-        self.blender_edit.textChanged.connect(lambda text: self.settings.setValue("blender_executable", text.strip()))
+        self.blender_edit, self.blender_browse = dialog.path_row(
+            blender, self.settings.blender_executable(DEFAULT_BLENDER),
+            self.settings.set_blender_executable, self.blender.choose_executable
+        )
 
-        self.blender_browse = QPushButton("Browse...")
-        self.blender_browse.clicked.connect(self.choose_blender)
+        self.install_button = dialog.action(
+            blender, "Install Blender 4.5 Add-On", self.blender.install_addon
+        )
 
-        blender_row = QHBoxLayout()
-        blender_row.addWidget(QLabel("Blender 4.5"))
-        blender_row.addWidget(self.blender_edit, 1)
-        blender_row.addWidget(self.blender_browse)
-        settings_layout.addLayout(blender_row)
+        storage = dialog.page(
+            "Storage", "Preview cache",
+            "Check how much space unused previews occupy before removing them. "
+            "The current preview is protected."
+        )
 
-        self.index_button = QPushButton("Build / Update Asset Index")
-        self.index_button.clicked.connect(self.build_asset_index)
-        self.install_button = QPushButton("Install Blender 4.5 Add-On")
-        self.install_button.clicked.connect(self.install_blender_addon)
-        self.clear_cache_button = QPushButton("Clear Preview Cache")
-        self.clear_cache_button.clicked.connect(self.clear_preview_cache)
+        location = QLineEdit(str(cache_root()))
+        location.setReadOnly(True)
+        location.setCursorPosition(0)
+        storage.addWidget(location)
 
-        maintenance_row = QHBoxLayout()
-        maintenance_row.addWidget(self.index_button)
-        maintenance_row.addWidget(self.install_button)
-        maintenance_row.addWidget(self.clear_cache_button)
-        maintenance_row.addStretch()
-        settings_layout.addLayout(maintenance_row)
+        self.clear_cache_button = dialog.action(
+            storage, "Check unused previews", self.clear_preview_cache
+        )
 
-        layout.addWidget(self.settings_panel)
-        self.settings_button.toggled.connect(self.settings_panel.setVisible)
-        needs_setup = not (Path(self.game_path.text().strip()) / "datapc64.forge").is_file()
-        self.settings_button.setChecked(needs_setup)
-        self.settings_panel.setVisible(needs_setup)
+        self.settings_button.clicked.connect(dialog.open)
+
+        folder = self.game_path.text().strip()
+        if not folder or not (Path(folder) / game_paths.REGISTRY_ARCHIVE).is_file():
+            QTimer.singleShot(0, dialog.open)
 
     def _add_log_panel(self, layout: QVBoxLayout) -> None:
         self.log = LogOutput()
+        self.log.setObjectName("activityLog")
         self.log.setReadOnly(True)
         self.log.setMaximumHeight(140)
         self.log.document().setMaximumBlockCount(5000)
@@ -263,7 +296,9 @@ class MainWindow(QMainWindow):
             self.log.ensureCursorVisible()
 
     def _add_blender_options(self, toolbar: QHBoxLayout, layout: QVBoxLayout) -> None:
-        self.blender_options_button = QPushButton("Blender Options")
+        self.blender_options_button = QPushButton()
+        self.blender_options_button.setAccessibleName("Blender Options")
+        self.blender_options_button.setToolTip("Blender Options")
         self.blender_options_button.setCheckable(True)
         toolbar.insertWidget(toolbar.indexOf(self.open_button) + 1, self.blender_options_button)
 
@@ -286,54 +321,10 @@ class MainWindow(QMainWindow):
 
         def update_label():
             checked = sum((self.ik_checkbox.isChecked(), self.portable_checkbox.isChecked()))
-            label = f"Blender Options ({checked})" if checked else "Blender Options"
-            self.blender_options_button.setText(label)
+            self.blender_options_button.setText(str(checked) if checked else "")
 
         self.ik_checkbox.toggled.connect(update_label)
         self.portable_checkbox.toggled.connect(update_label)
-
-    def _build_asset_tabs(self) -> QTabWidget:
-        operator_page = QWidget()
-        operator_layout = QVBoxLayout(operator_page)
-
-        self.search = QLineEdit()
-        self.search.setPlaceholderText("Search operators...")
-        self.search.textChanged.connect(self.filter_operators)
-        operator_layout.addWidget(self.search)
-
-        self.operators = QListWidget()
-        self.operators.currentItemChanged.connect(self.show_operator)
-        operator_layout.addWidget(self.operators)
-
-        operator_layout.addWidget(QLabel("Model"))
-        self.asset_selector = QComboBox()
-        self.asset_selector.setObjectName("inspectorLayers")
-        self.asset_selector.addItem("Default Outfit", None)
-        self.asset_selector.setToolTip("Choose the Default Outfit, an Elite outfit or a Gadget.")
-        self.asset_selector.currentIndexChanged.connect(self.show_asset)
-        operator_layout.addWidget(self.asset_selector)
-
-        self.environment_list = QListWidget()
-        for title, assets in ENVIRONMENT_GROUPS.items():
-            heading = QListWidgetItem(title)
-            heading.setFlags(Qt.ItemFlag.NoItemFlags)
-            font = heading.font()
-            font.setBold(True)
-            heading.setFont(font)
-            self.environment_list.addItem(heading)
-
-            for asset in assets:
-                row = QListWidgetItem(asset.name)
-                row.setData(Qt.ItemDataRole.UserRole, asset)
-                self.environment_list.addItem(row)
-
-        self.environment_list.setCurrentRow(1)
-        tabs = QTabWidget()
-        tabs.addTab(operator_page, "Operators")
-        tabs.addTab(self.environment_list, "Environment")
-        self.environment_list.currentRowChanged.connect(self.show_asset)
-        tabs.currentChanged.connect(self.show_asset)
-        return tabs
 
     def _build_inspector_tabs(self) -> QTabWidget:
         self.details = QPlainTextEdit()
@@ -350,38 +341,23 @@ class MainWindow(QMainWindow):
         details_layout.addWidget(self.details, 1)
 
         inspector = QTabWidget()
-        inspector.addTab(details_page, "Details")
+        inspector.tabBar().setDrawBase(False)
+        inspector.addTab(details_page, "Model")
         self.material_details = MaterialInspector(self.preview)
-        inspector.addTab(self.material_details, "Materials / Textures")
+        inspector.addTab(self.material_details, "Material")
 
         def show_material(text):
             self.material_details.setPlainText(text)
             inspector.setCurrentWidget(self.material_details)
+            if self.asset_tabs.currentWidget() is not self.audio_tab:
+                self.inspect_button.setChecked(True)
 
         self.preview.material_bridge.material_selected.connect(show_material)
         self.preview.view.loadStarted.connect(self.material_details.clear)
         return inspector
 
-    def choose_blender(self):
-        filename, _ = QFileDialog.getOpenFileName(self, "Choose Blender 4.5", self.blender_edit.text().strip(), "Blender executable (blender.exe)")
-        if filename:
-            self.blender_edit.setText(filename)
-
-    def selected_blender(self):
-        value = self.blender_edit.text().strip()
-        if not value or not Path(value).is_file():
-            self.choose_blender()
-            value = self.blender_edit.text().strip()
-
-        if not value or not Path(value).is_file():
-            self.report_error("Choose an existing Blender 4.5 executable")
-            return None
-
-        self.blender_path = Path(value).resolve()
-        return self.blender_path
-
     def choose_folder(self):
-        folder = QFileDialog.getExistingDirectory(self, "Choose Rainbow Six Siege Folder", self.game_path.text())
+        folder = QFileDialog.getExistingDirectory(self.settings_dialog, "Choose Rainbow Six Siege Folder", self.game_path.text())
         if folder:
             self.game_path.setText(folder)
 
@@ -389,21 +365,13 @@ class MainWindow(QMainWindow):
         if self.worker is not None or self.export_process is not None:
             return
 
-        archive = Path(self.game_path.text().strip()) / "datapc64.forge"
+        archive = Path(self.game_path.text().strip()) / game_paths.REGISTRY_ARCHIVE
         if not archive.is_file():
             self.report_error(f"Archive not found: {archive}")
             return
 
-        self.load.setEnabled(False)
-        self.browse.setEnabled(False)
-        self.game_path.setEnabled(False)
-        self.export_button.setEnabled(False)
-        self.install_button.setEnabled(False)
-        self.open_button.setEnabled(False)
-        self.index_button.setEnabled(False)
-        self.asset_tabs.setEnabled(False)
+        self.set_export_busy(True)
         self.statusBar().showMessage("Reading operator registry...")
-        self.preview_button.setEnabled(False)
         self.log.appendPlainText(f"Reading {archive}")
 
         self.worker = RegistryLoader(archive, self)
@@ -413,20 +381,12 @@ class MainWindow(QMainWindow):
         self.worker.start()
 
     def registry_loaded(self, operators, outfits, warning):
-        self.elites_by_operator = {}
-        for outfit in outfits:
-            self.elites_by_operator.setdefault(outfit.operator_uid, []).append(outfit)
         if warning:
             self.log.appendPlainText(warning)
 
         self.registry_game_path = Path(self.game_path.text().strip()).resolve()
-        self.operators.clear()
-        for operator in sorted(operators, key=lambda item: item.name.casefold()):
-            item = QListWidgetItem(operator.name)
-            item.setData(Qt.ItemDataRole.UserRole, operator)
-            self.operators.addItem(item)
-
-        self.filter_operators(self.search.text())
+        self.asset_tabs.set_registry(operators, outfits)
+        self.show_asset()
         message = f"Loaded {len(operators)} operators and {len(outfits)} Elite outfits."
         self.log.appendPlainText(message)
         self.statusBar().showMessage(message)
@@ -436,15 +396,7 @@ class MainWindow(QMainWindow):
         self.worker = None
         worker.deleteLater()
 
-        self.load.setEnabled(True)
-        self.browse.setEnabled(True)
-        self.game_path.setEnabled(True)
-        self.export_button.setEnabled(True)
-        self.install_button.setEnabled(True)
-        self.open_button.setEnabled(True)
-        self.index_button.setEnabled(True)
-        self.preview_button.setEnabled(True)
-        self.asset_tabs.setEnabled(True)
+        self.set_export_busy(False)
 
         if self.close_requested:
             self.close()
@@ -454,44 +406,10 @@ class MainWindow(QMainWindow):
         self.log_toggle.setChecked(True)
         self.statusBar().showMessage("Operation failed, see log.")
 
-    def filter_operators(self, text):
-        query = text.strip().casefold()
-        for index in range(self.operators.count()):
-            item = self.operators.item(index)
-            item.setHidden(query not in item.text().casefold())
-
     def selected_asset(self):
-        if self.asset_tabs.currentWidget() is self.audio_tab:
-            return None
+        return self.asset_tabs.selected_asset()
 
-        if self.asset_tabs.currentWidget() is self.environment_list:
-            item = self.environment_list.currentItem()
-            return item.data(Qt.ItemDataRole.UserRole) if item else None
-
-        item = self.operators.currentItem()
-        if item is None:
-            return None
-        return self.asset_selector.currentData() or item.data(Qt.ItemDataRole.UserRole)
-
-    def show_operator(self, item, previous=None):
-        self.asset_selector.blockSignals(True)
-        try:
-            self.asset_selector.clear()
-            self.asset_selector.addItem("Default Outfit", None)
-
-            if item is not None:
-                operator = item.data(Qt.ItemDataRole.UserRole)
-                for outfit in self.elites_by_operator.get(operator.uid, ()):
-                    self.asset_selector.addItem(f"Elite - {outfit.name}", outfit)
-                for gadget in GADGETS:
-                    if gadget.operator_uid == operator.uid:
-                        self.asset_selector.addItem(gadget.name, gadget)
-        finally:
-            self.asset_selector.blockSignals(False)
-
-        self.show_asset()
-
-    def show_asset(self, index=None):
+    def show_asset(self):
         if self.asset_tabs.currentWidget() is self.audio_tab:
             return
 
@@ -501,10 +419,17 @@ class MainWindow(QMainWindow):
 
         if asset is None:
             self.details.clear()
-            self.preview.setText("Select an operator")
+            if self.asset_tabs.is_environment():
+                self.preview.show_state("Select a Prop", "Choose an Item from the Environment list.")
+            elif self.asset_tabs.operators.count():
+                self.preview.show_state("Select an Operator", "Choose an Operator, then pick an Outfit or Gadget below the Preview.")
+            else:
+                self.preview.show_welcome()
             return
 
-        self.preview.setText(f"{asset.name}\n\nClick Load Preview.")
+        root = self.preview.model_root
+        if root is None or root.parent.name != f"{asset.uid:016X}":
+            self.preview.show_state(asset.name, "Choose Load Preview to view this model in 3D.")
 
         if isinstance(asset, EnvironmentAsset):
             lines = [
@@ -548,7 +473,7 @@ class MainWindow(QMainWindow):
             return None
 
         game = Path(self.game_path.text().strip()).resolve()
-        if self.asset_tabs.currentWidget() is not self.environment_list and game != self.registry_game_path:
+        if not self.asset_tabs.is_environment() and game != self.registry_game_path:
             self.report_error("Reload Operators after changing the Game Folder.")
             return None
 
@@ -561,142 +486,50 @@ class MainWindow(QMainWindow):
         selection = self._selected_asset_and_game()
         if selection is None:
             return
-        operator, game = selection
-
-        project = application_directory()
-        archive = game / "datapc64_merged_bnk_mesh.forge"
-        depgraph = game / "datapc64_ondemand.depgraphbin"
-        database = project / "output" / "r6-assets.sqlite"
-
-        for path in (archive, depgraph, database):
-            if not path.is_file():
-                self.report_error(f"Required file not found: {path}")
-                return
 
         try:
-            if isinstance(operator, Gadget):
-                validate_gadget(game, operator)
-            parts = operator_model_jobs(operator, database)
-        except (OSError, ValueError) as error:
+            export = ModelExport(self, *selection)
+        except (OSError, ValueError, sqlite3.Error) as error:
             self.report_error(str(error))
             return
 
-        folder = QFileDialog.getExistingDirectory(self, "Choose export destination", self.settings.value("export_directory", str(project / "output"), type=str),)
+        folder = QFileDialog.getExistingDirectory(self, "Choose export destination", self.settings.model_export_directory())
         if not folder:
             return
-        self.settings.setValue("export_directory", folder)
 
-        export_name = operator.name
-        if isinstance(operator, EliteOutfit):
-            export_name = f"{self.operators.currentItem().text()} - {operator.name}"
+        self.settings.set_model_export_directory(folder)
+        self.model_export = export
+        export.start(Path(folder))
 
-        folder_name = "".join(
-            "_" if character in '<>:"/\\|?*' or ord(character) < 32 else character
-            for character in operator.name
-        ).strip().rstrip(".")
-        if not folder_name:
-            self.report_error("Operator name cannot form an export folder.")
-            return
-        self.export_directory = Path(folder) / folder_name
-        self.export_jobs = [
-            (label, uid, self.export_directory / label / f"{uid:016X}")
-            for label, uid in parts
-        ]
-        self.export_operator_uid = operator.uid
-        self.complete_exports.pop(operator.uid, None)
-        self.settings.remove(f"exports/{operator.uid:016X}")
-        self.settings.sync()
-        self.export_model_files = tuple(
-            destination / f"{uid:016X}.gltf"
-            for _, uid, destination in self.export_jobs
-        )
-        self.export_total = len(self.export_jobs)
-        self.export_arguments = [
-            "model", str(archive),
-            "--depgraph", str(depgraph),
-            "--database", str(database)
-        ]
-        self.log.appendPlainText(
-            f"Exporting {operator.name} to {self.export_directory}"
-        )
-
-        self.export_process = self._create_worker_process(self.read_export_output, self.export_part_finished, project)
-        self.set_export_busy(True)
-        self.start_export_part()
-
-    def _create_worker_process(self, read_output, finished, directory=None) -> QProcess:
-        process = QProcess(self)
-        if directory is not None:
-            process.setWorkingDirectory(str(directory))
-        process.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
-        process.readyReadStandardOutput.connect(read_output)
+    def prepare_process(self, finished, directory=None, *, output=None, failed=None):
+        process = WorkerProcess(self, directory)
+        process.text_ready.connect(output or self.append_process_output)
+        process.start_failed.connect(failed or self.export_process_error)
         process.finished.connect(finished)
-        process.errorOccurred.connect(self.export_process_error)
+        self.export_process = process
+        self.set_export_busy(True)
         return process
 
     def set_export_busy(self, busy):
         for widget in (
             self.export_button, self.install_button, self.open_button,
             self.index_button, self.load, self.browse, self.game_path,
-            self.operators, self.search, self.preview_button,
-            self.blender_edit, self.blender_browse, self.ik_checkbox,
-            self.portable_checkbox, self.clear_cache_button, self.asset_tabs
+            self.preview_button, self.blender_edit, self.blender_browse,
+            self.ik_checkbox, self.portable_checkbox, self.clear_cache_button,
+            self.asset_tabs, self.asset_tabs.asset_selector, self.navigation
         ):
             widget.setEnabled(not busy)
 
         self.ik_checkbox.setEnabled(not busy and not isinstance(self.selected_asset(), (Gadget, EnvironmentAsset)))
 
-    def start_export_part(self):
-        label, uid, destination = self.export_jobs.pop(0)
-        number = self.export_total - len(self.export_jobs)
-        self.export_expected_files = destination / f"{uid:016X}.gltf"
-        self.export_decoder = codecs.getincrementaldecoder("utf-8")("replace")
+    def append_process_output(self, text):
+        self.log.moveCursor(QTextCursor.MoveOperation.End)
+        self.log.insertPlainText(text)
+        self.log.ensureCursorVisible()
 
-        self.statusBar().showMessage(f"Exporting {number}/{self.export_total}: {label} {uid:016X}")
-        self.export_process.start(worker_executable(), worker_arguments(
-            "cli",
-            self.export_arguments + [
-                    "--uid",
-                    f"{uid:016X}", "-o", str(destination)
-                ],
-            ),
-        )
-
-    def read_export_output(self, *, final: bool = False) -> str:
-        if self.export_process is None:
-            return ""
-
-        data = bytes(self.export_process.readAllStandardOutput())
-        text = self.export_decoder.decode(data, final=final)
-        if text:
-            self.log.moveCursor(QTextCursor.MoveOperation.End)
-            self.log.insertPlainText(text)
-            self.log.ensureCursorVisible()
-        return text
-
-    def export_part_finished(self, exit_code, exit_status):
-        if self.export_process is None:
-            return
-
-        self.read_export_output(final=True)
-
-        if exit_status != QProcess.ExitStatus.NormalExit or exit_code != 0:
-            self.finish_export(False, f"Exporter failed (exit {exit_code}), see log.")
-        elif not self.export_expected_files.is_file():
-            self.finish_export(False, "Exporter finished without the expected glTF.")
-        elif self.export_jobs:
-            self.start_export_part()
-        else:
-            self.complete_exports[self.export_operator_uid] = self.export_model_files
-            self.save_completed_export(self.export_operator_uid, self.export_model_files)
-            self.finish_export(True, f"Export complete: {self.export_directory}")
-
-    def export_process_error(self, error):
-        if self.export_process is None:
-            return
-
-        if error == QProcess.ProcessError.FailedToStart:
-            self.finish_export(False, self.export_process.errorString())
+    def export_process_error(self, message):
+        if self.export_process is not None:
+            self.finish_export(False, message)
 
     def finish_export(self, success, message):
         if self.preview_job_lease is not None:
@@ -705,7 +538,7 @@ class MainWindow(QMainWindow):
 
         process = self.export_process
         self.export_process = None
-        self.export_jobs = []
+        self.model_export = None
         process.deleteLater()
         self.set_export_busy(False)
 
@@ -719,150 +552,6 @@ class MainWindow(QMainWindow):
 
         if self.close_requested:
             self.close()
-
-    def install_blender_addon(self):
-        if self.worker is not None or self.export_process is not None:
-            return
-
-        blender = self.selected_blender()
-        if blender is None:
-            return
-        self.blender_path = blender
-
-        script = resource_directory() / "blender" / "install_addon.py"
-        if not script.is_file():
-            self.report_error(f"Installer not found: {script}")
-            return
-
-        self.export_jobs = []
-        self.export_decoder = codecs.getincrementaldecoder("utf-8")("replace")
-        self.export_process = self._create_worker_process(self.read_export_output, self.blender_install_finished, script.parent)
-
-        self.set_export_busy(True)
-        self.log.appendPlainText(f"Checking and installing into {blender}")
-        self.statusBar().showMessage("Installing Blender 4.5 add-on...")
-        self.export_process.start(
-            worker_executable(),
-            worker_arguments("install", [str(blender)]),
-        )
-
-    def blender_install_finished(self, exit_code, exit_status):
-        if self.export_process is None:
-            return
-
-        self.read_export_output(final=True)
-
-        success = exit_status == QProcess.ExitStatus.NormalExit and exit_code == 0
-        message = "R6 add-on installed and enabled in Blender 4.5" if success else f"Blender installation failed (exit {exit_code}), see log"
-        self.finish_export(success, message)
-
-    def load_completed_exports(self):
-        exports = {}
-        for key in self.settings.allKeys():
-            if not key.startswith("exports/"):
-                continue
-            try:
-                uid = int(key.removeprefix("exports/"), 16)
-                values = json.loads(self.settings.value(key, "", type=str))
-                if not isinstance(values, list) or not values:
-                    continue
-                if not all(isinstance(value, str) for value in values):
-                    continue
-                paths = tuple(Path(value) for value in values)
-                if not all(path.is_absolute() and path.suffix.lower() == ".gltf" for path in paths):
-                    continue
-                exports[uid] = paths
-            except (ValueError, TypeError):
-                continue
-        return exports
-
-    def save_completed_export(self, uid, models):
-        self.settings.setValue(f"exports/{uid:016X}", json.dumps([str(path.resolve()) for path in models]))
-        self.settings.sync()
-
-    def open_in_blender(self):
-        if self.worker is not None or self.export_process is not None:
-            return
-
-        operator = self.selected_asset()
-        if operator is None:
-            self.report_error("Select a model first")
-            return
-        
-        models = self.complete_exports.get(operator.uid)
-        if not models or any(not path.is_file() for path in models):
-            self.report_error("Export the selected model successfully first.")
-            return
-
-        blender = self.selected_blender()
-        if blender is None:
-            return
-
-        script = resource_directory() / "blender" / "open_operator.py"
-        if not script.is_file():
-            self.report_error(f"Launch script not found: {script}")
-            return
-
-        self.blender_launch_save = None
-        if self.portable_checkbox.isChecked():
-            folder = models[0].parents[2]
-            filename, _ = QFileDialog.getSaveFileName(self, "Save portable Blender model", str(folder / f"{folder.name}.blend"), "Blender files (*.blend)", options=QFileDialog.Option.DontConfirmOverwrite)
-            if not filename:
-                return
-            if not filename.lower().endswith(".blend"):
-                filename += ".blend"
-            destination = Path(filename).expanduser().resolve()
-            if destination.exists():
-                if not destination.is_file():
-                    self.report_error("Choose a file, not a directory.")
-                    return
-                answer = QMessageBox.question(self, "Replace Blender File?", f"Replace the existing file?\n\n{destination}", QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No)
-                if answer != QMessageBox.StandardButton.Yes:
-                    return
-            self.blender_launch_save = str(destination)
-
-        self.blender_path = blender
-        self.blender_launch_script = script
-        self.blender_launch_models = models
-        self.blender_launch_gadget = isinstance(operator, (Gadget, EnvironmentAsset))
-        self.blender_launch_ik = self.ik_checkbox.isChecked() and not self.blender_launch_gadget
-        self.blender_version_output = bytearray()
-
-        self.export_process = self._create_worker_process(self.read_blender_version, self.blender_version_finished)
-        self.set_export_busy(True)
-        self.statusBar().showMessage("Checking Blender version...")
-        with external_program_environment():
-            self.export_process.start(str(blender), ["--version"])
-
-    def read_blender_version(self):
-        if self.export_process is not None:
-            self.blender_version_output.extend(bytes(self.export_process.readAllStandardOutput()))
-
-    def blender_version_finished(self, exit_code, exit_status):
-        if self.export_process is None:
-            return
-
-        self.read_blender_version()
-        output = self.blender_version_output.decode("utf-8", errors="replace")
-        match = re.search(r"^Blender (\d+)\.(\d+)\.", output, re.MULTILINE)
-        valid = exit_status == QProcess.ExitStatus.NormalExit and exit_code == 0 and match is not None and match.groups() == ("4", "5")
-        if not valid:
-            self.finish_export(False, "Select Blender 4.5 to open this Model.")
-            return
-
-        arguments = [
-            "--factory-startup",
-            "--addons", "io_scene_r6",
-            "--python", str(self.blender_launch_script),
-            "--",
-            *(["--gadget"] if self.blender_launch_gadget else []),
-            *(["--experimental-ik"] if self.blender_launch_ik else []),
-            *(["--save-blend", self.blender_launch_save] if self.blender_launch_save else []),
-            *[str(path) for path in self.blender_launch_models],
-        ]
-        with external_program_environment():
-            started, _ = QProcess.startDetached(str(self.blender_path), arguments, str(self.blender_launch_script.parent))
-        self.finish_export(started, "Blender launched, check the new window for the imported operator." if started else "Could not launch Blender.")
 
     def extract_audio(self):
         if self.worker is not None or self.export_process is not None:
@@ -892,10 +581,8 @@ class MainWindow(QMainWindow):
         project = application_directory()
         output = project / "output" / "audio"
         destination = output / Path(archive).stem
-        self.export_decoder = codecs.getincrementaldecoder("utf-8")("replace")
 
         def finished(exit_code, exit_status):
-            self.read_export_output(final=True)
             ok = exit_status == QProcess.ExitStatus.NormalExit and exit_code == 0
             message = (
                 f"Audio job finished. Output folder: {destination}"
@@ -903,17 +590,10 @@ class MainWindow(QMainWindow):
             )
             self.finish_export(ok, message)
 
-        self.export_process = self._create_worker_process(self.read_export_output, finished, project)
-        self.set_export_busy(True)
+        self.prepare_process(finished, project)
         self.log.appendPlainText(f"Extracting audio from {Path(archive).name}")
         self.statusBar().showMessage("Extracting audio...")
-        self.export_process.start(
-            worker_executable(),
-            worker_arguments("cli", [
-                "audio", archive, "-o", output,
-                "--limit", str(limit), "--search", query.strip()
-            ])
-        )
+        self.export_process.start_worker("cli", ["audio", archive, "-o", output, "--limit", str(limit), "--search", query.strip()])
 
     def build_asset_index(self):
         if self.worker is not None or self.export_process is not None:
@@ -921,8 +601,8 @@ class MainWindow(QMainWindow):
 
         value = self.game_path.text().strip()
         game = Path(value).resolve()
-        if not value or not (game / "datapc64.forge").is_file():
-            self.report_error("Choose a Siege folder containing datapc64.forge")
+        if not value or not (game / game_paths.REGISTRY_ARCHIVE).is_file():
+            self.report_error(f"Choose a Siege folder containing {game_paths.REGISTRY_ARCHIVE}")
             return
 
         project = application_directory()
@@ -931,27 +611,15 @@ class MainWindow(QMainWindow):
             self.report_error(f"CLI not found: {script}")
             return
 
-        self.index_database = project / "output" / "r6-assets.sqlite"
-        self.export_jobs = []
-        self.export_decoder = codecs.getincrementaldecoder("utf-8")("replace")
-        self.export_process = self._create_worker_process(self.read_export_output, self.asset_index_finished, project)
-
-        self.set_export_busy(True)
+        self.index_database = project / game_paths.ASSET_DATABASE
+        self.prepare_process(self.asset_index_finished, project)
         self.log.appendPlainText(f"Building/updating asset index from {game}")
         self.statusBar().showMessage("Indexing game archives...")
-        self.export_process.start(
-            worker_executable(),
-            worker_arguments(
-                "cli",
-                ["index", str(game), "-o", str(self.index_database)]
-            ),
-        )
+        self.export_process.start_worker("cli", ["index", game, "-o", self.index_database])
 
     def asset_index_finished(self, exit_code, exit_status):
         if self.export_process is None:
             return
-
-        self.read_export_output(final=True)
 
         if exit_status != QProcess.ExitStatus.NormalExit or exit_code != 0:
             self.finish_export(False, f"Indexing reported errors (exit {exit_code}), see log. The index may be partial.")
@@ -976,11 +644,8 @@ class MainWindow(QMainWindow):
             return
 
         self.preview_output = ""
-        self.export_jobs = []
-        self.export_decoder = codecs.getincrementaldecoder("utf-8")("replace")
-        self.export_process = self._create_worker_process(self.read_preview_output, self.preview_prepared, application_directory())
+        self.prepare_process(self.preview_prepared, application_directory(), output=self.read_preview_output)
 
-        self.set_export_busy(True)
         if isinstance(operator, EnvironmentAsset):
             preview_worker = "environment-preview"
         elif isinstance(operator, Gadget):
@@ -992,15 +657,11 @@ class MainWindow(QMainWindow):
 
         self.preview.show_loading(operator.name)
         self.statusBar().showMessage(f"Preparing {operator.name} preview...")
-        self.export_process.start(
-            worker_executable(),
-            worker_arguments(preview_worker, [str(game), f"{operator.uid:016X}"])
-        )
+        self.export_process.start_worker(preview_worker,  [game, f"{operator.uid:016X}"])
 
-    def read_preview_output(self):
-        if self.export_process is None:
-            return
-        self.preview_output += self.read_export_output()
+    def read_preview_output(self, text):
+        self.preview_output += text
+        self.append_process_output(text)
 
     @staticmethod
     def _preview_manifest_path(output: str) -> str:
@@ -1015,8 +676,6 @@ class MainWindow(QMainWindow):
         if self.export_process is None:
             return
 
-        self.read_preview_output()
-        self.preview_output += self.export_decoder.decode(b"", final=True)
         if exit_status != QProcess.ExitStatus.NormalExit or exit_code != 0:
             self.finish_export(False, "Preview preparation failed, see log.")
             return
@@ -1038,8 +697,8 @@ class MainWindow(QMainWindow):
         if self.close_requested or self.worker is not None or self.export_process is not None:
             return
 
-        protected = [path for models in self.load_completed_exports().values() for path in models]
-        protected.extend(getattr(self, "blender_launch_models", ()))
+        protected = self.settings.protected_models()
+        protected.extend(self.blender.last_models)
 
         worker = CacheCleaner(
             {
@@ -1111,200 +770,6 @@ class MainWindow(QMainWindow):
 
         super().closeEvent(event)
 
-def apply_modern_theme(app, window):
-    app.setFont(QFont("Segoe UI", 10))
-
-    palette = QPalette()
-    colors = {
-        QPalette.ColorRole.Window: "#181c22",
-        QPalette.ColorRole.WindowText: "#e8edf4",
-        QPalette.ColorRole.Base: "#202630",
-        QPalette.ColorRole.AlternateBase: "#262e39",
-        QPalette.ColorRole.Text: "#e8edf4",
-        QPalette.ColorRole.Button: "#29323e",
-        QPalette.ColorRole.ButtonText: "#e8edf4",
-        QPalette.ColorRole.Highlight: "#42c8bd",
-        QPalette.ColorRole.HighlightedText: "#102320",
-        QPalette.ColorRole.ToolTipBase: "#29323e",
-        QPalette.ColorRole.ToolTipText: "#e8edf4",
-        QPalette.ColorRole.PlaceholderText: "#94a3b8",
-        QPalette.ColorRole.Link: "#42c8bd",
-    }
-    for role, color in colors.items():
-        palette.setColor(role, QColor(color))
-
-    for role in (QPalette.ColorRole.Text, QPalette.ColorRole.WindowText, QPalette.ColorRole.ButtonText):
-        palette.setColor(QPalette.ColorGroup.Disabled, role, QColor("#798596"))
-
-    app.setPalette(palette)
-
-    window.preview_button.setObjectName("primaryAction")
-    window.export_button.setText("Export")
-    window.search.setClearButtonEnabled(True)
-    window.operators.setSpacing(2)
-    window.log.setObjectName("activityLog")
-    window.centralWidget().layout().setContentsMargins(16, 12, 16, 10)
-    window.centralWidget().layout().setSpacing(10)
-
-    app.setStyleSheet("""
-        QWidget {
-            font-family: "Segoe UI";
-            font-size: 10pt;
-        }
-        QPlainTextEdit#activityLog {
-            font-family: "Consolas";
-            font-size: 9pt;
-        }
-        QPushButton {
-            padding: 7px 12px;
-            border: 1px solid #3b4656;
-            border-radius: 6px;
-            background: palette(button);
-            color: palette(button-text);
-        }
-        QPushButton:hover {
-            background: #354152;
-        }
-        QPushButton:pressed {
-            background: #1c2530;
-        }
-        QPushButton:checked {
-            background: #223e40;
-            border-color: #42c8bd;
-        }
-        QPushButton:focus {
-            border-color: #42c8bd;
-        }
-
-        QPushButton#primaryAction {
-            background: #42c8bd;
-            color: #102320;
-            border-color: #42c8bd;
-            font-weight: 600;
-        }
-        QPushButton#primaryAction:hover {
-            background: #69d8cf;
-        }
-        QPushButton#primaryAction:pressed {
-            background: #2ca79e;
-        }
-        QPushButton#primaryAction:focus {
-            border-color: #e8edf4;
-        }
-
-        QPushButton:disabled, QPushButton#primaryAction:disabled {
-            background: #242b35;
-            color: #798596;
-            border-color: #303947;
-        }
-
-        QLineEdit, QPlainTextEdit, QListWidget {
-            background: palette(base);
-            color: palette(text);
-            border: 1px solid #354050;
-            border-radius: 6px;
-            padding: 6px;
-            selection-background-color: palette(highlight);
-            selection-color: palette(highlighted-text);
-        }
-        QLineEdit:focus, QPlainTextEdit:focus, QListWidget:focus {
-            border-color: #42c8bd;
-        }
-        QListWidget::item {
-            padding: 6px;
-            border-radius: 4px;
-        }
-        QListWidget::item:hover {
-            background: #2b3745;
-        }
-        QListWidget::item:selected {
-            background: #42c8bd;
-            color: #102320;
-        }
-
-        QTabWidget::pane {
-            border: 1px solid #354050;
-            border-radius: 6px;
-        }
-        QTabBar::tab {
-            padding: 8px 12px;
-            margin-right: 3px;
-            background: #242c37;
-            color: #aab7c8;
-        }
-        QTabBar::tab:selected {
-            background: #334252;
-            color: #e8edf4;
-        }
-        QTabBar::tab:focus {
-            border: 1px solid #42c8bd;
-        }
-
-        QLabel#inspectorHeading {
-            color: #e8edf4;
-            font-weight: 600;
-            padding-top: 4px;
-        }
-        QLabel#inspectorHint {
-            color: #94e3b8;
-        }
-        QComboBox#inspectorLayers {
-            background: #29323e;
-            color: #e8edf4;
-            border: 1px solid #3b4656;
-            border-radius: 6px;
-            padding: 7px 10px;
-            min-height: 20px;
-        }
-        QComboBox#inspectorLayers:hover, QComboBox#inspectorLayers:focus {
-            border-color: #42c8bd;
-        }
-        QComboBox#inspectorLayers:disabled {
-            background: #242b35;
-            color: #798596;
-            border-color: #303947;
-        }
-        QComboBox#inspectorLayers QAbstractItemView {
-            background: #202630;
-            color: #e8edf4;
-            border: 1px solid #3b4656;
-            selection-background-color: #42c8bd;
-            selection-color: #102320;
-            padding: 4px;
-        }
-        QListWidget#textureCards::item {
-            background: #262e39;
-            border: 1px solid #354050;
-            border-radius: 6px;
-            padding: 8px;
-        }
-        QListWidget#textureCards::item:hover {
-            background: #2b3745;
-        }
-        QListWidget#textureCards::item:selected {
-            background: #223e40;
-            border-color: #42c8bd;
-            color: #e8edf4;
-        }
-
-        QCheckBox {
-            spacing: 8px;
-            padding: 3px;
-        }
-        QSplitter::handle {
-            background: #181c22;
-        }
-        QSplitter::handle:hover {
-            background: #42c8bd;
-        }
-        QStatusBar {
-            border-top: 1px solid #303947;
-        }
-        QStatusBar::item  {
-            border: none;
-        }
-    """)
-
 def main():
     developer_mode = "--dev" in sys.argv[1:]
     sys.argv = [
@@ -1317,10 +782,10 @@ def main():
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("TrueShadow01.R6ForgeExtractor")
 
     app = QApplication(sys.argv)
-    app.setStyle("Fusion")
+    app.setStyle(STYLE_NAME)
     app.setWindowIcon(QIcon(str(resource_directory() / "docs" / "images" / "app.ico")))
     window = MainWindow(developer_mode=developer_mode)
-    apply_modern_theme(app, window)
+    apply_modern_theme(app)
     window.show()
     return app.exec()
 

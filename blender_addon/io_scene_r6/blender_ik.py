@@ -256,7 +256,7 @@ def connect_operator_head(body, objects, *, allow_no_head=False):
         D8F170CA 22FE4DA9 CC6830DB 36670DB8 A3032C97 590C11F4
     """.split())
 
-    # Iana: скелет-родитель, соединения с головой
+    # Include the additional facial joints used by Iana's head rig
     facial_ids.update({
         "484DA6B2", "4F2062AB", "AFF58BB5",
         "55FAB6D6"
@@ -298,7 +298,6 @@ def connect_operator_head(body, objects, *, allow_no_head=False):
                 head_frames.append(arm.matrix_world @ bone.matrix)
                 head_sources.append((arm, bone))
 
-            # Потомки наследуют движение связанного с ними корня.
             # Descendants inherit the motion of their connected root
             if bone.parent is not None:
                 continue

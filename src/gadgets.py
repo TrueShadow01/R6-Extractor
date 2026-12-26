@@ -1,9 +1,10 @@
-"""Source checked pilot gadget mappings"""
+"""Map operator gadgets to models and validate their source records"""
 
 from dataclasses import dataclass
 from pathlib import Path
 
 from src import operator_registry as registry
+from src import game_paths
 
 @dataclass(frozen=True)
 class Gadget:
@@ -121,7 +122,7 @@ GADGETS = (
     Gadget(0x650A6148DE, "Solid Snake - OSP pouch (dropped)", 0x64D62DB918, 0x650A6107C2, 0x64D62E7354),
 )
 
-def get_gadet(uid):
+def get_gadget(uid):
     for gadget in (*GADGETS, BREACH_ACTIVATOR):
         if gadget.uid == uid:
             return gadget
@@ -187,7 +188,7 @@ class _ProjectileSource:
     item_type: int
     dependency_count: int
     appearance_uid: int
-    layout: int | None # None selectes the compact world-item layout
+    layout: int | None # None selects the compact world-item layout
 
 _PROJECTILE_SOURCES = {
     0x23D027E29C: _ProjectileSource(0x2E78D2C22E, 0x593FD30BBC, 0x70A88F51, 1, 0x23D027E347, 0),
@@ -251,10 +252,10 @@ def _validate_projectile_model(records, model_uid: int, source: _ProjectileSourc
  
 def validate_gadget(game, gadget):
     """Reject mappings that no longer match the installed equipment records."""
-    if get_gadet(gadget.uid) != gadget:
+    if get_gadget(gadget.uid) != gadget:
         raise ValueError("Gadget selection does not match the supported catalogue")
 
-    records = registry._read_records(Path(game) / "datapc64.forge", extra_types=_GADGET_RECORD_TYPES)
+    records = registry._read_records(Path(game) / game_paths.REGISTRY_ARCHIVE, extra_types=_GADGET_RECORD_TYPES)
     item, count, appearance = _read_equipped_appearance(records, gadget)
 
     if gadget.uid == 0x96ED81E97:

@@ -1,4 +1,4 @@
-# Decode .forge texture payloads (BCn compressed) to PNG via DDS -> Pillow
+"""Decode BGRA and BCn textures from Forge payloads and save them as PNG files"""
 
 import struct
 import io

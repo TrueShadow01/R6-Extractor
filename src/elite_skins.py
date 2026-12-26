@@ -5,6 +5,7 @@ from pathlib import Path
 
 from src import operator_registry as registry
 from src.audio_names import english_subtitles
+from src import game_paths
 
 @dataclass(frozen=True)
 class EliteOutfit:
@@ -17,14 +18,6 @@ class EliteOutfit:
     def uid(self) -> int:
         """Stable selection ID for preview cache and completed exports"""
         return self.body.item_uid
-
-    @property
-    def body_item_uid(self) -> int:
-        return self.body.item_uid
-
-    @property
-    def head_item_uid(self) -> int:
-        return self.head.item_uid
 
 def _elite_part(item_uid, appearance):
     data = appearance.data
@@ -42,20 +35,13 @@ def _elite_part(item_uid, appearance):
     return registry.DefaultPart(item_uid, appearance.uid, (primary,))
 
 def read_elite_outfits(game: str | Path) -> tuple[EliteOutfit, ...]:
-    game = Path(game)
-    records = registry._read_records(game / "datapc64.forge")
-    root = registry._record(records, registry.REGISTRY_UID, registry.REGISTRY_TYPE)
+    snapshot = registry.load_registry_snapshot(Path(game) / game_paths.REGISTRY_ARCHIVE)
+    return elite_outfits(snapshot)
 
-    offset = registry.ROSTER_COUNT_OFFSET
-    count = registry._u32(root.data, offset)
-    if not 1 <= count <= 512:
-        raise ValueError("Invalid operator roster count")
-
-    roster = set(registry._unpack(f"<{count}Q", root.data, offset + 4))
-    if len(roster) != count:
-        raise ValueError("Duplicate operator in registry")
-
-    strings = english_subtitles(game)
+def elite_outfits(snapshot: registry.RegistrySnapshot) -> tuple[EliteOutfit, ...]:
+    records = snapshot.records
+    roster = set(snapshot.roster)
+    strings = english_subtitles(snapshot.archive.parent)
     ui_types = {
         registry.BODY_TYPE: registry.BODY_UI_TYPE,
         registry.HEAD_TYPE: registry.HEAD_UI_TYPE,

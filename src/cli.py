@@ -18,6 +18,7 @@ from src.database import (
     prune_missing_archives
 )
 from src.operator_registry import read_operator_registry
+from src import game_paths
 from src.depgraph import load_depgraph
 from src.extractor import extract_raw_archive
 from src.index import (
@@ -542,7 +543,7 @@ def command_operators(args: argparse.Namespace) -> int:
         if args.limit < 0:
             raise ValueError("--limit cannot be negative")
 
-        operators = read_operator_registry(game_dir / "datapc64.forge")
+        operators = read_operator_registry(game_dir / game_paths.REGISTRY_ARCHIVE)
         selected = operators[:args.limit] if args.limit else operators
         references = []
 
@@ -798,7 +799,7 @@ def build_parser() -> argparse.ArgumentParser:
     index.add_argument("input", nargs="?", help="Forge archive or directory")
     index.add_argument("--all", action="store_true", help="index every Forge archive under GAME_DIR")
     index.add_argument("--pattern", default="*.forge", help="archive filename pattern")
-    index.add_argument("-o", "--output", default="output/r6-assets.sqlite", help="SQLite database path")
+    index.add_argument("-o", "--output", default=game_paths.ASSET_DATABASE, help="SQLite database path")
     index.add_argument("--force", action="store_true", help="rescan the archives even when they appear unchanged")
     index.set_defaults(handler=command_index)
 
@@ -808,7 +809,7 @@ def build_parser() -> argparse.ArgumentParser:
     names_import = name_commands.add_parser("import", help="Import names from a CSV catalog")
     names_import.add_argument("catalog", help="CSV name catalog")
     names_import.add_argument("--layout", choices=("rows", "columns"), default="rows", help="CSV layout: one asset per row or names above UID columns")
-    names_import.add_argument("-d", "--database", default="output/r6-assets.sqlite", help="SQLite database path")
+    names_import.add_argument("-d", "--database", default=game_paths.ASSET_DATABASE, help="SQLite database path")
     names_import.add_argument("--source", default="csv", help="source used when the CSV has no Source column")
     names_import.add_argument("--category", default="unknown", help="category used when the CSV has no Category column")
     names_import.add_argument("--confidence", type=int, default=60, help="confidence used when the CSV has no Confidence column")
@@ -816,13 +817,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     search = commands.add_parser("search", help="search human-readable asset names and UIDs")
     search.add_argument("query", help="partial name or UID")
-    search.add_argument("-d", "--database", default="output/r6-assets.sqlite", help="SQLite database path")
+    search.add_argument("-d", "--database", default=game_paths.ASSET_DATABASE, help="SQLite database path")
     search.add_argument("--limit", type=int, default=20, help="maximum number of matches")
     search.set_defaults(handler=command_search)
 
     operators = commands.add_parser("operators", help="list operator model candidates")
-    operators.add_argument("-d", "--database", default="output/r6-assets.sqlite", help="SQLite database path")
-    operators.add_argument("--registry", action="store_true", help="read default equipment directly from datapc64.forge")
+    operators.add_argument("-d", "--database", default=game_paths.ASSET_DATABASE, help="SQLite database path")
+    operators.add_argument("--registry", action="store_true", help=f"read default equipment directly from {game_paths.REGISTRY_ARCHIVE}")
     operators.add_argument("--defaults", action="store_true", help="list default-labeled model parents")
     operators.add_argument("--limit", type=int, default=0, help="maximum candidates to display, 0 displays all")
     operators.add_argument("--max-parents", type=int, default=20, help="ignore generic evidence referenced by more than this many parents")

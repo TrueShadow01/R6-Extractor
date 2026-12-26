@@ -26,7 +26,7 @@ export function installEightWeightPreview(loader) {
                     }
                 }
 
-                // Сохраните эти значения до того, как GLTFLoader нормализует первые четыре
+                // Copy WEIGHTS_0 before GLTFLoader normalizes the first four influences
                 for (const index of needed) {
                     const attribute = await parser.getDependency("accessor", index);
                     weights.set(index, attribute.clone());

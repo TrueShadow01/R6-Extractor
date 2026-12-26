@@ -209,7 +209,7 @@ export async function applySiegeClothing(gltf, modelUrl, maxAnisotropy = 1) {
                  #include <map_fragment>
 
                 ${alphaLayers ? `
-                    // This alpha chooses fabric layers, not transparency - Nyx
+                    // Use diffuse alpha to select fabric layers without changing opacity
                     float siegeAlpha = texture2D(map, vMapUv).a;
                     float siegeRed = step(0.75, siegeAlpha);
                     float siegeGreen = float(siegeAlpha > 0.25) * (1.0 - siegeRed);

@@ -1,4 +1,4 @@
-""" Validated, bounded memory parsing for Siege Scimitar containers"""
+"""Parse Siege Scimitar containers with bounded memory use"""
 
 from __future__ import annotations
 

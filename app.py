@@ -3,6 +3,8 @@
 import sys
 import traceback
 
+from src import game_paths
+
 def main():
     if len(sys.argv) > 1 and sys.argv[1] == "--worker":
         if len(sys.argv) < 3:
@@ -46,7 +48,7 @@ def main():
             if asset is None:
                 raise ValueError(f"Unknown environment model {uid}")
 
-            asset.source(game, application_directory() / "output" / "r6-assets.sqlite")
+            asset.source(game, application_directory() / game_paths.ASSET_DATABASE)
             prepare_preview(game, asset.uid, operator=asset)
             return 0
 
@@ -67,13 +69,13 @@ def main():
             return 0
 
         if worker == "gadget-preview":
-            from src.gadgets import get_gadet, validate_gadget
+            from src.gadgets import get_gadget, validate_gadget
             from desktop.preview_cache import prepare_preview
 
             if len(arguments) != 2:
                 raise ValueError("Gadget preview requires a game folder and model UID")
 
-            gadget = get_gadet(int(arguments[1], 16))
+            gadget = get_gadget(int(arguments[1], 16))
             validate_gadget(arguments[0], gadget)
             prepare_preview(arguments[0], gadget.uid, operator=gadget)
             return 0

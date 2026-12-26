@@ -93,36 +93,52 @@
                 pointer-events: none;
             }
 
-            #status[data-state] {
-                left: 50%;
-                top: 50%;
+            .focus #toolbar {
+                left: auto;
+                right: 12px;
+                background: #19191b;
+                border: 0;
+                padding: 5px;
+                gap: 3px;
+            }
+
+            .focus #toolbar :is(button, select) {
+                font: inherit;
+                background: #28282a;
+                border: 0;
+                border-radius: 6px;
+                padding: 6px 10px;
+                cursor: pointer;
+            }
+
+            .focus #toolbar :is(button, select):hover:not(:disabled) {
+                background: #454548;
+            }
+
+            .focus #toolbar #studio[aria-pressed="true"] {
+                background: #45351e;
+                color: #ffc361;
+            }
+
+            .focus #toolbar :is(button, select):focus-visible {
+                outline: 2px solid #ffb949;
+            }
+
+            .focus #status:not([data-state]) {
+                top: 16px;
                 bottom: auto;
-                transform: translate(-50%, -50%);
-                width: 420px;
-                max-width: calc(100% - 32px);
-                padding: 24px;
-                border-radius: 12px;
-                background: #202630;
-                font-size: 14px;
-            }
-
-            #status[data-state]::before {
-                display: block;
-                margin-bottom: 10px;
-                color: #e8edf4;
-                font-size: 20px;
+                max-width: calc(100% - 312px);
+                color: #242424;
+                background: transparent;
+                border: 0;
+                font-size: 15px;
                 font-weight: 600;
-                content: "Loading model";
-            }
-
-            #status[data-state="error"] {
-                border-color: #b96f72;
-            }
-
-            #status[data-state="error"]::before {
-                content: "Preview could not load";
+                white-space: nowrap;
+                overflow: hidden;
+                text-overflow: ellipsis;
             }
         </style>
+        <link rel="stylesheet" href="./states.css">
         <script type="importmap">
             {
                 "imports": {
@@ -134,18 +150,43 @@
     </head>
     <body>
         <div id="toolbar">
-            <button id="frame">Frame Model</button>
-            <button id="reload" disabled>Reload Preview</button>
+            <select id="views" aria-label="Camera preset" hidden>
+                <option value="">View</option>
+                <option value="front">Front</option>
+                <option value="side">Side</option>
+                <option value="back">Back</option>
+                <option value="top">Top</option>
+            </select>
+
+            <button id="studio" aria-pressed="true" title="Toggle studio lighting and contact shadow" hidden>Studio</button>
+            <button id="frame" title="Reset camera (F)">Fit</button>
+            <button id="reload" title="Reload model" disabled>Reload</button>
         </div>
-        <div id="status" data-state="loading">Loading Geometry and Textures...</div>
+        <div id="status" data-state="loading" role="status">
+            <h1>Loading Model</h1>
+            <p>Opening the Preview files.</p>
+        </div>
         <script>
             (() => {
                 const status = document.querySelector("#status");
 
                 function fail(message) {
+                    const error = String(message);
+
+                    window.r6Audit.ready = false;
+                    window.r6Audit.error = error;
                     status.dataset.state = "error";
-                    status.textContent = String(message);
+
+                    const title = document.createElement("h1");
+                    title.textContent = "Could not load Preview";
+
+                    const details = document.createElement("p");
+                    details.textContent = error + "\nUse Load Preview to try again.";
+
+                    status.replaceChildren(title, details);
                 }
+
+                window.r6Audit = { ready: false, error: null, fail }
 
                 window.addEventListener("error", event => {
                     if (event.message) {

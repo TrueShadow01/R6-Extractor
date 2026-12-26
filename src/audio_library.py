@@ -12,10 +12,11 @@ from tempfile import TemporaryDirectory
 from src.audio import _archive_wems, wem_to_wav
 from src.audio_names import AudioNames
 from src.parser import map_archive, read_container
+from src import game_paths
 
 def inventory(game):
     archives = sorted({*game.glob("*_soundmedia*.forge"), *game.glob("*_soundbank*.forge")})
-    dependencies = [game / "datapc64.forge", game / "datapc64_ui_playgo.forge"]
+    dependencies = [game / game_paths.REGISTRY_ARCHIVE, game / game_paths.UI_ARCHIVE]
     stamps = {}
     for path in [*archives, *dependencies]:
         if path.is_file():
