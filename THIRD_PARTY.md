@@ -62,29 +62,72 @@ OrbitControls and BufferGeometryUtils.
 Audio preview and WAV conversion use the vgmstream command-line
 decoder, revision r2117.
 
-The bundled distribution includes additional audio decoding
-libraries, including FFmpeg, LibAtrac9, CELT, G.719, mpg123,
-Speex and Vorbis.
-
-These libraries retain their individual licenses and copyrights.
+The decoder runs as a separate executable and uses additional
+audio decoding libraries.
 
 - Repository license: `third_party/vgmstream-win64/COPYING`
 - Standalone license: `_internal/third_party/vgmstream-win64/COPYING`
 - Source: https://github.com/vgmstream/vgmstream
 - Release: https://github.com/vgmstream/vgmstream/releases/tag/r2117
 
+### Audio dependencies
+
+| Component | License | License file |
+| --- | --- | --- |
+| LibAtrac9 | MIT | `LibAtrac9.LICENSE` |
+| CELT 0.6.1 | BSD-style | `celt-0.6.1.COPYING` |
+| CELT 0.11.0 | BSD-style | `celt-0.11.0.COPYING` |
+| libogg | BSD-3-Clause | `libogg-1.3.5.COPYING` |
+| libvorbis | BSD-3-Clause | `libvorbis-1.3.7.COPYING` |
+| mpg123 | LGPL-2.1 | `mpg123-1.31.1.COPYING` |
+| Opus | BSD-style | `opus-1.3.1.COPYING` |
+| Speex | BSD-style | `speex-1.2.1.COPYING` |
+
+The listed license files are located in `licenses/vgmstream/`.
+
+The FFmpeg libraries are documented separately below.
+
+### G.719 decoder
+
+The upstream Windows distribution includes `libg719_decode.dll`
+for ITU-T G.719 audio decoding.
+
+The upstream project does not identify a confirmed redistribution
+license for this component.
+
+- [Decoder source](https://github.com/kode54/libg719_decode)
+- [Upstream dependency information](https://github.com/vgmstream/vgmstream/blob/r2117/doc/BUILD.md)
+
 ## FFmpeg
 
-The vgmstream distribution includes FFmpeg 5.1.2.
-The Qt Multimedia runtime uses a separate FFmpeg 9.0.1 build.
+R6 Forge Extractor uses two separate FFmpeg distributions:
 
-The inspected FFmpeg libraries identify their license as GNU LGPL
-version 2.1 or later. Additional codec libraries retain their
-respective license terms.
+- FFmpeg 5.1.2 through vgmstream for audio decoding.
+- FFmpeg 9.0.1 through Qt Multimedia for audio playback.
 
-- Website: https://ffmpeg.org/
-- Source: https://ffmpeg.org/download.html
-- Licensing: https://ffmpeg.org/legal.html
+Both distributions use dynamically linked FFmpeg libraries licensed
+under the GNU LGPL version 2.1 or later.
+
+The vgmstream distribution also includes libopus 1.3.1.
+The Qt Multimedia distribution includes additional third-party
+components, including code from zlib, libjpeg and Boost.
+
+Individual components retain their applicable licenses.
+
+### License files
+
+- `licenses/vgmstream/ffmpeg.COPYING.LGPLv2.1`
+- `licenses/vgmstream/ffmpeg.COPYING.LGPLv3`
+- `licenses/vgmstream/opus-1.3.1.COPYING`
+- `licenses/qt-ffmpeg/`
+
+### Upstream sources
+
+- [FFmpeg 5.1.2](https://github.com/FFmpeg/FFmpeg/tree/n5.1.2)
+- [FFmpeg 9.0.1](https://github.com/FFmpeg/FFmpeg/tree/n9.0.1)
+- [vgmstream build instructions](https://github.com/vgmstream/vgmstream/blob/r2117/doc/BUILD-LIB.md)
+- [Qt Multimedia attribution](https://github.com/qt/qtmultimedia/tree/v6.12.0/src/3rdparty/ffmpeg)
+- [FFmpeg licensing](https://ffmpeg.org/legal.html)
 
 ## Oodle
 
@@ -117,8 +160,13 @@ The standalone distribution includes the following license files:
 - `licenses/GPL-3.0.txt`
 - `licenses/LGPL-3.0.txt`
 
-Additional notices are retained alongside their respective
-bundled dependencies.
+Additional component licenses and attribution files are included in:
+
+- `licenses/vgmstream/`
+- `licenses/qt-ffmpeg/`
+
+Other dependency notices are retained alongside their respective
+bundled libraries.
 
 ## Redistribution
 
