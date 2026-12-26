@@ -1,6 +1,6 @@
 # Rainbow Six Siege Forge Extractor
 
-A Windows tool for browsing Rainbow Six Siege assets. Preview and export operators, gadgets and environment models for Blender or search, listen to and export game audio.<br>
+A Windows tool for exploring Rainbow Six Siege assets. Preview and export operators, Elite outfits, gadgets and environment models for Blender, inspect materials and textures or browse, listen to and export game audio.<br>
 <sub>Your shareholders have no jurisdiction over our curiosity.</sub>
 ![R6 Forge Extractor desktop UI](docs/images/desktop-ui.png)
 
@@ -15,7 +15,10 @@ Requires 64-bit Windows, a local Rainbow Six Siege installation and a compatible
 1. Extract the entire release ZIP into a folder.
 2. Keep `R6ForgeExtractor.exe`, `R6Worker.exe` and `_internal` together.
 3. Launch **R6ForgeExtractor.exe**.
-4. Choose your Siege installation folder under **Settings**. If you plan to open models in Blender also select your Blender 4.5 executable.
+4. Open **Settings** (`Ctrl+,`) and select your Siege installation folder under **General**. The folder must contain `datapc64.forge`.
+5. If you plan to use Blender, select your Blender 4.5 executable under **Blender**.
+
+Settings are saved automatically. Path indicators show whether the expected files were found.
 
 ## Oodle Installation
 
@@ -38,34 +41,79 @@ $env:R6_OODLE_DLL = "C:\Path\To\oo2core_8_win64.dll"
 .\R6ForgeExtractor.exe
 ```
 
-## Export and open an operator
+## Browse and export models
 
-1. Open the **Settings** menu.
-1. Click **Build / Update Asset Index**. Repeat after game updates.
-2. Click **Load operators** then search for and select an operator.
-3. Click **Export** and choose a destination.
-4. Close Blender and click **Install Blender 4.5 add-on** (located in the **Settings** menu) once or again after updating the importer.
-5. Optionally enable **Create experimental IK controls** (located in the **Blender Options** menu) then click **Open in Blender** while selecting the exported operator.
-6. Save the imported scene as `.blend` if you want to retain its Blender materials and controls.
+Open **Settings → General** and click **Build / Update Asset Index** before preparing your first model. Repeat this after game updates.
 
-Exports use:
+The asset database is stored in `output/r6-assets.sqlite` beside the executables.
+
+### Operators, Elite outfits and gadgets
+
+1. Open the **Operators** workspace and click **Load Operators**.
+2. Search for an operator or filter by **Attackers** and **Defenders**.
+3. Select an operator.
+4. Use the dropdown below the viewport to choose the default outfit, an available Elite outfit or an operator gadget.
+5. Click **Load Preview** to inspect the model.
+6. Click **Export** and choose a destination.
+
+### Environment models
+
+Open the **Environment** workspace to browse supported assets across three categories:
+
+- **Map props and equipment:** cameras, barricades, reinforcements, defusers and other props.
+- **Attacker gadgets:** breach charges, claymores, grenades and other shared equipment.
+- **Defender gadgets:** deployable shields, barbed wire, Nitro Cells, bulletproof cameras and other shared equipment.
+
+Select an asset and use **Load Preview** or **Export**.
+
+### Export structure
 
 ```text
-<destination>/<operator-name>/<body-or-head>/<model-UID>/
+<destination>/<asset-name>/
+    body/<model-UID>/
+    head/<model-UID>/
+    gadget/<model-UID>/
+    environment/<model-UID>/
 ```
 
-Export attempts every primary group-0 model and excludes alternate groups. It stops on the first failure and retains completed files. Closing the UI waits for the active indexing, export or installation operation to finish.
+Only folders relevant to the selected asset are created. Exports include glTF geometry, binary buffers and available textures.
 
-The asset database is stored in `output/r6-assets.sqlite` beside the executables. Registry browsing does not require the database.
+### Open in Blender
+
+1. Close Blender and open **Settings → Blender**.
+2. Select your Blender 4.5 executable and click **Install Blender 4.5 Add-On**. Repeat after importer updates.
+3. Select a successfully exported asset.
+4. Optionally configure **Blender Options** next to the **Open** button.
+5. Click **Open**.
+
+Available Blender options:
+
+- **Create experimental IK controls:** adds optional posing controls to supported operator rigs.
+- **Save as portable .blend:** packs textures into the Blender file and includes an R6 Export Report in the Scripting workspace.
+
+Existing portable Blender files can be overwritten after confirmation.
+
+Closing the extractor waits for active indexing, export or installation operations to finish.
 
 ## Find, preview and export audio
 
-1. Open the **Audio** tab. On first use, the extractor scans your Siege installation and saves the sound catalog for future sessions.
-2. Search by subtitle text, event name, ID or archive. Try `shock wire` to find Bandit tutorial dialogue.
-3. Double-click a sound to listen. Use **Pause** or the seek bar to review it.
-4. Select one or more sounds with Ctrl-click or Shift-click. Choose **WAV** for decoded audio or **WEM** for the original stream, then click **Export selected…** and choose a folder.
+1. Open the **Audio** workspace. On first use, the extractor scans your Siege installation and saves the sound catalog for future sessions.
+2. Search by subtitle, event name, stream key or archive. Try `shock wire` to find Bandit tutorial dialogue.
+3. Filter the results using **All sounds**, **With labels** or **Unnamed**.
+4. Double-click a sound or click **Play** to listen. Use **Pause**, **Stop** and the seek bar to control playback.
+5. Select multiple sounds using Ctrl-click or Shift-click.
+6. Choose an export format and click **Export selected**.
 
-Sounds without a readable name are listed as **Unnamed sound** and remain searchable by ID or archive. Exports are grouped into subfolders by source archive.
+| Format | Description |
+|---|---|
+| WAV | Decoded audio suitable for playback and editing |
+| WEM | Original Wwise audio stream |
+
+Hover over a sound to view its full available label, archive, stream key and file size.
+
+Sounds without readable labels remain searchable by stream key or archive. Exported files are grouped into subfolders by source archive.
+
+Use **Extract from archive...** to extract sounds directly from an individual soundmedia or soundbank archive.
 
 ## Blender import
 
@@ -87,7 +135,7 @@ Unsupported head mappings produce a warning and retain separate armatures.
 
 ### Enabling Experimental IK Support
 
-Enable **Create experimental IK controls** in the app before clicking **Open in Blender**. The option is off by default.
+Open **Blender Options** next to the **Open** button and enable **Create experimental IK controls** before opening an exported operator. The option is disabled by default and unavailable for gadgets and environment models.
 
 On supported rigs, use the controls in Blender's Object Mode:
 
@@ -105,13 +153,17 @@ Save the scene as `.blend` to preserve controls and constraints. The manual **Fi
 ## Known limitations
 
 - Experimental IK support varies by operator. Some newer operators support body IK but cannot create head connections or controls.
-- Shaders and preview lighting approximate the game appearance. Hair, visor effects and other material features may differ from the game. Operator-specific texture or material issues may remain
-- Invalid UV components are replaced with zero and reported in the log. Affected faces may have approximate texture placement
-- Export supports default operator appearances as LOD0 glTF. Animation extraction and GLB export are not supported.
+- Shaders and preview lighting approximate the game appearance. Hair, visor effects and other material features may differ from the game. Operator-specific texture or material issues may remain.
+- Invalid UV components are replaced with zero and reported in the log. Affected faces may have approximate texture placement.
+- Model export uses LOD0 glTF geometry. Supported assets include default operator appearances, Elite outfits, operator gadgets and environment models.
+- Elite outfit and gadget availability varies by operator. Some deployed gadget states and material effects are approximations.
+- Animation extraction and GLB export are not supported.
+- Audio names depend on available metadata and references. Some sounds remain unnamed.
+- Game updates may change archive structures and asset references, requiring an extractor update.
 
 ## Running from source
 
-Requires 64-bit Python 3.10 or newer. Run from the project directory:
+64-bit Python 3.11 is recommended. Run the following commands from the project directory:
 
 ```powershell
 py -3.11 -m pip install -r requirements-gui.txt
@@ -120,15 +172,40 @@ py -3.11 app.py
 
 For source execution, place Oodle beside `main.py` or use `R6_OODLE_DLL`.
 
-## Preview
+## Preview and material inspection
 
-Click **Load Preview** to prepare and view the selected operator. The preview includes studio environment reflections.
+Select a model and click **Load Preview**. The first preview may take longer while geometry and textures are prepared. Subsequent previews use cached files when available.
 
-Shift-click a surface to capture the layers beneath the cursor and open **Materials / Textures**. Shift-click elsewhere to capture a new list or empty space to clear it.
+### Viewport controls
 
-Selection follows mesh geometry rather than texture-alpha pixels. The layer dropdown includes intersected zero-opacity overlays. Selection does not change material opacity.
+| Control | Action |
+|---|---|
+| Left-click and drag | Orbit |
+| Right-click and drag | Pan |
+| Mouse wheel | Zoom |
+| F or Fit | Reset camera |
+| Shift-click | Inspect a material |
 
-**Reload Preview** reloads viewer code and cached model files while preserving the camera.
+Use **View** to switch between camera presets, **Studio** to toggle studio lighting and contact shadows and **Reload** to reload the viewer while preserving the camera position.
+
+### Material Inspector
+
+Shift-click a surface to open the Inspector and capture the intersecting material layers.
+
+- **Model** displays the selected asset's information and identifiers
+- **Material** displays the shader UID, transparency mode and opacity factor
+- **Textures** displays exported texture thumbnails, filenames and resolutions
+- **Report** displays detailed shader properties, source uniforms and diagnostic information
+
+Use **Copy report** to copy the material diagnostics when reporting an issue.
+
+Material selection follows mesh geometry. Transparent overlays may also appear in the surface layer selector.
+
+### Preview cache
+
+Open **Settings → Storage** and click **Check unused previews** to review and remove unused cached previews. The currently displayed preview is protected.
+
+## Command-line interface
 
 The CLI also supports archive scanning, resumable raw extraction, catalogs and model discovery:
 
