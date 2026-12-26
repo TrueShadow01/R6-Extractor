@@ -87,16 +87,38 @@ The listed license files are located in `licenses/vgmstream/`.
 
 The FFmpeg libraries are documented separately below.
 
-### G.719 decoder
+### Custom Windows build
 
-The upstream Windows distribution includes `libg719_decode.dll`
-for ITU-T G.719 audio decoding.
+R6 Forge Extractor uses a custom 64-bit build of vgmstream r2117.
 
-The upstream project does not identify a confirmed redistribution
-license for this component.
+G.719 decoding is disabled at compile time. The corresponding
+external decoder library is excluded from the distribution.
 
-- [Decoder source](https://github.com/kode54/libg719_decode)
-- [Upstream dependency information](https://github.com/vgmstream/vgmstream/blob/r2117/doc/BUILD.md)
+The following codecs remain enabled:
+
+- MPEG audio
+- Ogg Vorbis
+- FFmpeg
+- G.722.1
+- ATRAC9
+- CELT
+- Speex
+
+The decoder was compiled using CMake and Microsoft Visual Studio
+with the following configuration:
+
+- `BUILD_CLI=ON`
+- `BUILD_FB2K=OFF`
+- `BUILD_WINAMP=OFF`
+- `BUILD_XMPLAY=OFF`
+- `USE_G719=OFF`
+- `USE_FFMPEG=ON`
+
+The build uses the FFmpeg headers and import definitions supplied
+with the upstream Windows source distribution.
+
+- [Original source code](https://github.com/vgmstream/vgmstream/tree/71e2361042531fe767fb98300cf8c1ee95e539a0)
+- [Build instructions](https://github.com/vgmstream/vgmstream/blob/r2117/doc/BUILD.md)
 
 ## FFmpeg
 

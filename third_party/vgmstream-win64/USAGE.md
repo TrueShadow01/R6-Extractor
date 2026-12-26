@@ -12,7 +12,6 @@ or compile them manually, even (see tech docs).
 Put the following files somewhere Windows can find them:
 - `libvorbis.dll`
 - `libmpg123-0.dll`
-- `libg719_decode.dll`
 - `avcodec-vgmstream-59.dll`
 - `avformat-vgmstream-59.dll`
 - `avutil-vgmstream-57.dll`
