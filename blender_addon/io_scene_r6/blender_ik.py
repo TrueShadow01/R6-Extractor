@@ -4,6 +4,7 @@ import bpy
 from mathutils import Matrix
 
 def create_operator_ik(objects):
+    objects = tuple(objects)
     parts = ("Arm", "ForeArm", "Hand", "UpLeg", "Leg", "Foot")
     suffixes = [
         "_" + side + part
@@ -46,13 +47,7 @@ def create_operator_ik(objects):
             chains.append([b.name for b in bones])
 
     prefix = chains[0][0].split("_join_")[0] + "_join_"
-    roots = sum(
-        b.parent is None
-        for b in arm.data.bones
-        if b.name.startswith(prefix)
-    )
-    if roots != 1:
-        raise RuntimeError("Body has unresolved helpers. Regenerate its export")
+    helper_links = _body_helper_links(arm, prefix, objects)
 
     if any(arm.pose.bones[end].constraints for _, _, end in chains):
         raise RuntimeError("Hand or foot constraints already exist")
@@ -78,6 +73,10 @@ def create_operator_ik(objects):
     selected = list(bpy.context.selected_objects)
     active = bpy.context.view_layer.objects.active
     lengths = {b.name: b.length for b in arm.data.bones}
+    helper_pose = {
+        name: arm.pose.bones[name].matrix.copy()
+        for name in helper_links
+    }
     created_objects, created_constraints = [], []
 
     def empty(name, position, shape):
@@ -103,6 +102,10 @@ def create_operator_ik(objects):
         bpy.context.view_layer.objects.active = arm
 
         bpy.ops.object.mode_set(mode="EDIT")
+        for name, parent in helper_links.items():
+            bone = arm.data.edit_bones[name]
+            bone.use_connect = False
+            bone.parent = arm.data.edit_bones[parent]
         for b in arm.data.edit_bones:
             if b.parent is None:
                 b.length = min(b.length, 0.04)
@@ -114,6 +117,12 @@ def create_operator_ik(objects):
 
         bpy.ops.object.mode_set(mode="OBJECT")
         bpy.context.view_layer.update()
+
+        for name, old in helper_pose.items():
+            current = arm.pose.bones[name].matrix
+
+            if max(abs(current[r][c] - old[r][c]) for r in range(4) for c in range(4)) > 0.0001:
+                raise RuntimeError("Helper parenting changed the pose: " + name)
 
         for upper, lower, end in chains:
             bone = arm.pose.bones[end]
@@ -184,6 +193,8 @@ def create_operator_ik(objects):
             bpy.data.objects.remove(obj, do_unlink=True)
 
         bpy.ops.object.mode_set(mode="EDIT")
+        for name in helper_links:
+            arm.data.edit_bones[name].parent = None
         for b in arm.data.edit_bones:
             b.length = lengths[b.name]
         bpy.ops.object.mode_set(mode="OBJECT")
@@ -245,6 +256,65 @@ def source_parent_target(uid, parents, available):
         if uid in available:
             return uid
     return None
+
+def _body_helper_links(arm, prefix, objects):
+    """Plan missing body links using the imported skeleton ancestry."""
+    bones = [b for b in arm.data.bones if b.name.startswith(prefix)]
+    roots =  [b for b in bones if b.parent is None]
+
+    if len(roots) == 1:
+        return {}
+
+    by_id = {
+        b.get("siegeBoneId"): b.name
+        for b in bones
+    }
+
+    if len(by_id) != len(bones) or not all(by_id) or "FFFFFFFF" in by_id:
+        raise RuntimeError("Missing or ambiguous body bone IDs")
+
+    hips = by_id.get("DED10611")
+
+    if hips not in {b.name for b in roots}:
+        raise RuntimeError("Missing body Hips root")
+
+    parents = source_parent_map(objects)
+    links = {}
+
+    for bone in roots:
+        if bone.name == hips:
+            continue
+
+        uid = bone["siegeBoneId"]
+        target = source_parent_target(uid, parents, by_id)
+
+        # Huntress lacks these 2 paths. Infer them from matching spine chains
+        if target is None and uid not in parents and prefix == "part_0000001CA7B4A994_join_" and uid in {"EBC12FA9", "26D16240"} and parents.get("CEFF004B") == "1630ABF4" and "CEFF004B" in by_id:
+            target = "CEFF004B"
+
+        if target is None:
+            raise RuntimeError("No source parent for body helper " + uid)
+
+        links[bone.name] = by_id[target]
+
+    # helper can point to another helper. Check the combined tree first
+    tree = {
+        b.name: b.parent.name
+        for b in bones
+        if b.parent
+    }
+    tree.update(links)
+
+    for name in links:
+        seen = set()
+
+        while name != hips:
+            if name in seen or name not in tree:
+                raise RuntimeError("Invalid body helper hierachy: " + name)
+
+            seen.add(name)
+            name = tree[name]
+    return links
 
 def connect_operator_head(body, objects, *, allow_no_head=False):
     """Connect supported head joints by source identity, preserving placement"""
@@ -375,6 +445,23 @@ def connect_operator_head(body, objects, *, allow_no_head=False):
             if body.data.users != 1:
                 raise RuntimeError("Body armature data is shared")
 
+            # newly created Head becomes the neares ancestor for some helpers
+            available = set(by_id) | {"07C159A2"}
+            head_helpers = []
+
+            for bone in body.data.bones[by_id["1630ABF4"]].children:
+                uid = bone.get("siegeBoneId")
+
+                if source_parent_target(uid, parents, available) != "07C159A2":
+                    continue
+
+                if bone.use_connect or uid in ambiguous_ids:
+                    raise RuntimeError("Unsafe head helper: " + bone.name)
+
+                head_helpers.append(bone.name)
+                old = body.matrix_world @ body.pose.bones[bone.name].matrix
+                originals.append((body, bone.name, old))
+
             for obj in selected:
                 obj.select_set(False)
             body.select_set(True)
@@ -387,6 +474,8 @@ def connect_operator_head(body, objects, *, allow_no_head=False):
             control.length = 0.04
             control.parent = body.data.edit_bones[by_id["1630ABF4"]]
             control.use_deform = False
+            for name in head_helpers:
+                body.data.edit_bones[name].parent = control
             bpy.ops.object.mode_set(mode="OBJECT")
 
             body.data.bones[created_bone]["siegeBoneId"] = "07C159A2"
@@ -427,6 +516,8 @@ def connect_operator_head(body, objects, *, allow_no_head=False):
             bpy.context.view_layer.objects.active = body
             body.select_set(True)
             bpy.ops.object.mode_set(mode="EDIT")
+            for name in head_helpers:
+                body.data.edit_bones[name].parent = body.data.edit_bones[by_id["1630ABF4"]]
             body.data.edit_bones.remove(body.data.edit_bones[created_bone])
             bpy.ops.object.mode_set(mode="OBJECT")
 
