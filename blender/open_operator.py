@@ -175,16 +175,19 @@ def main():
             warning("Operator imported without IK", str(error))
         else:
             try:
-                head_name = connect_operator_head(arm, objects)
+                head_name = connect_operator_head(arm, objects, allow_no_head=True)
             except Exception as error:
-                warning("IK ready, head remain separate", str(error))
+                warning("IK ready, head remains separate", str(error))
             else:
-                try:
-                    control = create_head_control(arm, head_name, objects)
-                except Exception as error:
-                    warning("Head connected, visible control unavailable", str(error))
+                if head_name is None:
+                    print("IK ready without a separate Head control.", flush=True)
                 else:
-                    print("R6 head control ready: "  + control.name + ". Use G and R in Object Mode", flush=True)
+                    try:
+                        control = create_head_control(arm, head_name, objects)
+                    except Exception as error:
+                        warning("Head connected, visible control unavailable", str(error))
+                    else:
+                        print("R6 head control ready: " + control.name + ". Use G and R in Object Mode", flush=True)
 
             for obj in bpy.context.selected_objects:
                 obj.select_set(False)

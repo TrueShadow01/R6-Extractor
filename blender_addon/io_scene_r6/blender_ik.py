@@ -24,10 +24,16 @@ def create_operator_ik(objects):
     if arm.get("r6_experimental_ik"):
         raise RuntimeError("This body already has R6 IK controls")
 
+    anchors = [b for b in arm.data.bones if b.name.endswith("_LeftArm")]
+    if len(anchors) != 1:
+        raise RuntimeError("IK requires 1 primary left arm")
+
+    prefix = anchors[0].name.split("_join_", 1)[0] + "_join_"
+
     def find(part):
         matches = [
             b for b in arm.data.bones
-            if b.name.endswith("_" + part)
+            if b.name.startswith(prefix) and b.name.endswith("_" + part)
         ]
         if len(matches) != 1:
             raise RuntimeError("Missing or ambiguous bone: " + part)
@@ -46,7 +52,6 @@ def create_operator_ik(objects):
                     raise RuntimeError("Reimport using TEMPERANCE bone orientation")
             chains.append([b.name for b in bones])
 
-    prefix = chains[0][0].split("_join_")[0] + "_join_"
     helper_links = _body_helper_links(arm, prefix, objects)
 
     if any(arm.pose.bones[end].constraints for _, _, end in chains):
@@ -260,9 +265,16 @@ def source_parent_target(uid, parents, available):
 def _body_helper_links(arm, prefix, objects):
     """Plan missing body links using the imported skeleton ancestry."""
     bones = [b for b in arm.data.bones if b.name.startswith(prefix)]
-    roots =  [b for b in bones if b.parent is None]
+    roots = [b for b in bones if b.parent is None]
+    ends = ("_LeftHand", "_RightHand", "_LeftForeArm", "_RightForeArm")
 
-    if len(roots) == 1:
+    arm_parts = {
+        b.name.split("_join_", 1)[0]
+        for b in arm.data.bones
+        if not b.name.startswith(prefix) and b.name.endswith(ends)
+    }
+
+    if len(roots) == 1 and not arm_parts:
         return {}
 
     by_id = {
@@ -314,6 +326,32 @@ def _body_helper_links(arm, prefix, objects):
 
             seen.add(name)
             name = tree[name]
+
+    # A separate hand skin can also contain weighted wrist and cuff roots
+    for bone in arm.data.bones:
+        if bone.parent is not None or bone.name.split("_join_", 1)[0] not in arm_parts:
+            continue
+
+        uid = bone.get("siegeBoneId")
+        target_id = uid if uid in by_id else source_parent_target(uid, parents, by_id)
+
+        if target_id is None:
+            raise RuntimeError("Unresolved arm attachment: " + bone.name)
+
+        target = arm.data.bones[by_id[target_id]]
+        suffix = "_" + bone.name.rsplit("_", 1)[-1]
+
+        if bone.name.endswith(ends) and not target.name.endswith(suffix):
+            raise RuntimeError("Mismatched arm attachment: " + bone.name)
+
+        if not any(b.name.startswith(prefix) and b.name.endswith(("_LeftForeArm", "_RightForeArm")) for b in (target, *target.parent_recursive)):
+            raise RuntimeError("Attachment outside arm chain: " + bone.name)
+
+        if arm.pose.bones[bone.name].constraints:
+            raise RuntimeError("Arm attachment already constrained: " + bone.name)
+
+        links[bone.name] = target.name
+
     return links
 
 def connect_operator_head(body, objects, *, allow_no_head=False):
