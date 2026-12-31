@@ -28,7 +28,7 @@ def _parameters(extras):
 
     if glass is not None:
         if not 0 <= values[1] <= 1 or not 1 <= values[2] <= 3:
-            raise ValueError("Invalid glass preivew roughness or IOR")
+            raise ValueError("Invalid glass preview roughness or IOR")
     elif values[1] <= 0:
         raise ValueError("Eye Fresnel exponent must be positive")
 
@@ -41,7 +41,7 @@ def apply_glass_preview(material, principled, extras):
     if parameters is None:
         return False
 
-    if principled is None or not material.use_nodes:
+    if principled is None or material.node_tree is None:
         raise ValueError(f"Glass preview needs a Principled material: {material.name}")
 
     if material.get("siegeGlassPreviewApplied"):

@@ -23,7 +23,7 @@ def save_portable_blend(destination, args):
     if destination.suffix.lower() != ".blend":
         raise ValueError("Choose a .blend filename")
     if destination.exists() and not destination.is_file():
-        raise IsADirectoryError("The Destination is a directory.")
+        raise IsADirectoryError("The destination is a directory.")
     if not destination.parent.is_dir():
         raise FileNotFoundError("The destination folder does not exist")
 
@@ -76,7 +76,7 @@ def save_portable_blend(destination, args):
 
         for note in notes:
             lines.append(f"{material.name}: {note}")
-        if material.use_nodes and material.node_tree.nodes.get("Siege Experimental Hair"):
+        if material.node_tree is not None and material.node_tree.nodes.get("Siege Experimental Hair"):
             lines.append(f"{material.name}: Experimental Hair approximation.")
 
     report = bpy.data.texts.get("R6 Export Report") or bpy.data.texts.new("R6 Export Report")

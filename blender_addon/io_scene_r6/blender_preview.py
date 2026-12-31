@@ -370,7 +370,7 @@ def layout_materials_safely(materials):
 
 def layout_material_nodes(material):
     """Arrange imported shader nodes"""
-    if not material.use_nodes or material.node_tree is None:
+    if material.node_tree is None or (bpy.app.version < (5, 0, 0) and not material.use_nodes):
         return
 
     tree = material.node_tree
@@ -664,7 +664,7 @@ def apply_siege_materials(gltf_path: Path, *, materials=None) -> None:
 
         extras = extras_by_material[material_name]
 
-        if not material.use_nodes:
+        if material.node_tree is None or (bpy.app.version < (5, 0, 0) and not material.use_nodes):
             continue
 
         nodes = material.node_tree.nodes
