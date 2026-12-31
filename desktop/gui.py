@@ -27,7 +27,7 @@ from desktop.material_inspector import MaterialInspector
 from desktop.theme import STYLE_NAME, action_icon, apply_modern_theme
 from desktop.workers import CacheCleaner, RegistryLoader
 from desktop.processes import WorkerProcess
-from desktop.blender_integration import DEFAULT_BLENDER, BlenderIntegration
+from desktop.blender_integration import BlenderIntegration
 from desktop.settings import DesktopSettings
 from desktop.settings_dialog import SettingsDialog
 from app_runtime import application_directory, resource_directory
@@ -234,13 +234,10 @@ class MainWindow(QMainWindow):
 
         blender = dialog.page(
             "Blender", "Blender 4.5 / 5.x",
-            "Choose blender.exe to open exported models and install the R6 add-on."
+            "Select a detected version or browse for blender.exe."
         )
 
-        self.blender_edit, self.blender_browse = dialog.path_row(
-            blender, self.settings.blender_executable(DEFAULT_BLENDER),
-            self.settings.set_blender_executable, self.blender.choose_executable
-        )
+        self.blender_versions, self.blender_edit, self.blender_browse = self.blender.add_version_picker(dialog, blender)
 
         self.install_button = dialog.action(
             blender, "Install R6 Blender Add-On", self.blender.install_addon
@@ -514,7 +511,7 @@ class MainWindow(QMainWindow):
         for widget in (
             self.export_button, self.install_button, self.open_button,
             self.index_button, self.load, self.browse, self.game_path,
-            self.preview_button, self.blender_edit, self.blender_browse,
+            self.preview_button, self.blender_versions, self.blender_edit, self.blender_browse,
             self.ik_checkbox, self.portable_checkbox, self.clear_cache_button,
             self.asset_tabs, self.asset_tabs.asset_selector, self.navigation
         ):

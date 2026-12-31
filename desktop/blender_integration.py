@@ -1,22 +1,157 @@
 """Blender executable selection, add-on installation and model launch"""
 
-from blender.install_addon import supported_blender_version
+import ctypes
+import os
 from pathlib import Path
 
-from PySide6.QtCore import QProcess
-from PySide6.QtWidgets import QFileDialog, QMessageBox
+from PySide6.QtCore import QProcess, QSignalBlocker
+from PySide6.QtWidgets import QComboBox, QFileDialog, QMessageBox
+
+from blender.install_addon import supported_blender_version
 
 from app_runtime import external_program_environment, resource_directory
 from desktop.preview_cache import model_files_exist
 from src.environment import EnvironmentAsset
 from src.gadgets import Gadget
 
-DEFAULT_BLENDER = Path(r"C:\Program Files\Blender Foundation\Blender 4.5\blender.exe")
+def _blender_version(path):
+    """Read Windows file metadata without launching the executable"""
+    api = ctypes.windll.version
+    size = api.GetFileVersionInfoSizeW(str(path), None)
+
+    if not size:
+        return None
+
+    data = ctypes.create_string_buffer(size)
+    info = ctypes.POINTER(ctypes.c_uint32)()
+    length = ctypes.c_uint()
+
+    if not api.GetFileVersionInfoW(str(path), 0, size, data):
+        return None
+
+    if not api.VerQueryValueW(data, "\\", ctypes.byref(info), ctypes.byref(length)):
+        return None
+
+    if not info or length.value < 52 or info[0] != 0xFEEF04BD:
+        return None
+
+    # VS_FIXEDFILEINFO stores the version in 2 32-bit fields
+    version = info[2] >> 16, info[2] & 0xFFFF, info[3] >> 16
+
+    return version if version[:2] == (4, 5) or version[0] == 5 else None
+
+def detect_blenders(game_directory):
+    """Find supported Blender installations in common Windows locations"""
+    if os.name != "nt":
+        return []
+
+    roots = [
+        Path(os.environ.get("ProgramFiles", r"C:\Program Files"))
+    ]
+
+    if os.environ.get("LOCALAPPDATA"):
+        roots.append(Path(os.environ["LOCALAPPDATA"]) / "Programs")
+
+    candidates = []
+
+    for root in roots:
+        try:
+            candidates.extend((root / "Blender Foundation").glob("Blender */blender.exe"))
+        except OSError:
+            continue
+
+    # Default Steam installation and the game's Steam Library
+    steam = Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "Steam"
+    candidates.append(steam / "steamapps/common/Blender/blender.exe")
+    game = Path(game_directory.strip())
+
+    if game.is_absolute() and game.parent.name.lower() == "common":
+        candidates.append(game.parent / "Blender" / "blender.exe")
+
+    found = {}
+
+    for path in candidates:
+        try:
+            path = path.resolve(strict=True)
+
+            if path not in found and path.is_file():
+                version = _blender_version(path)
+                if version:
+                    found[path] = version
+        except (OSError, ValueError, RuntimeError):
+            continue
+
+    # Prefer Blender 4.5, otherwise use the newest supported version
+    return sorted(
+        ((version, path) for path, version in found.items()),
+        key=lambda item: (
+            item[0][:2] == (4, 5),
+            item[0],
+            str(item[1])
+        ),
+        reverse=True
+    )
 
 class BlenderIntegration:
     def __init__(self, window):
         self.window = window
         self.last_models = ()
+
+    def add_version_picker(self, dialog, column):
+        w = self.window
+        box = QComboBox()
+        box.setAccessibleName("Detected Blender installations")
+        box.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        column.addWidget(box)
+
+        def sync(text):
+            path = Path(text.strip())
+            index = next(
+                (i for i in range(box.count()) if Path(box.itemData(i)) == path),
+                -1
+            )
+            box.setCurrentIndex(index)
+            box.setToolTip(text)
+
+        def refresh():
+            box.clear()
+            installs = detect_blenders(w.game_path.text())
+
+            for version, path in installs:
+                label = ".".join(map(str, version))
+                title = f"Blender {label}"
+
+                if sum(v == version for v, _ in installs) > 1:
+                    title += f"  ({path.parent})"
+
+                box.addItem(title, str(path))
+
+            box.setPlaceholderText("Choose a detected installation" if box.count() else "No installations found. Use Browse.")
+            saved = w.settings.blender_executable("")
+
+            with QSignalBlocker(edit):
+                edit.setText(saved or box.itemData(0) or "")
+                edit.setCursorPosition(0)
+            sync(edit.text())
+
+        def choose(index):
+            path = box.itemData(index)
+
+            if path:
+                if edit.text() == path:
+                    w.settings.set_blender_executable(path)
+                else:
+                    edit.setText(path)
+                edit.setCursorPosition(0)
+
+        dialog.validators.append(refresh)
+        edit, browse = dialog.path_row(column, "", w.settings.set_blender_executable, self.choose_executable)
+
+        box.activated.connect(choose)
+        edit.textChanged.connect(sync)
+        refresh()
+
+        return box, edit, browse
 
     def choose_executable(self):
         w = self.window
