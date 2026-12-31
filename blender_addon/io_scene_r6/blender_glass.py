@@ -197,7 +197,18 @@ def apply_glass_preview(material, principled, extras):
     links.new(fresnel, reflection.inputs[0])
     links.new(coverage.outputs[0], reflection.inputs[1])
     links.new(glossy.outputs[0], reflection.inputs[2])
-    links.new(reflection.outputs[0], output.inputs["Surface"])
+
+    surface = reflection.outputs[0]
+    if opacity < 1.0:
+        # Keep the view-dependent Fresnel term out of the shadow pass
+        path = node("ShaderNodeLightPath", "Glass ray type")
+        shadow = node("ShaderNodeMixShader", "Glass shadow coverage")
+        links.new(path.outputs["Is Shadow Ray"], shadow.inputs[0])
+        links.new(surface, shadow.inputs[1])
+        links.new(coverage.outputs[0], shadow.inputs[2])
+        surface = shadow.outputs[0]
+
+    links.new(surface, output.inputs["Surface"])
 
     material["siegeGlassPreviewNote"] = (
         "Approximation: source color coverage and Schlick/GGX studio reflection, "

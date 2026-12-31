@@ -1132,7 +1132,7 @@ def render_preview(gltf_path: Path, output_path: Path) -> None:
         raise ValueError("Model has zero size bounds")
 
     scene = bpy.context.scene
-    scene.render.engine = "BLENDER_EEVEE_NEXT"
+    scene.render.engine = "BLENDER_EEVEE" if bpy.app.version >= (5, 0, 0) else "BLENDER_EEVEE_NEXT"
     scene.render.resolution_x = 512
     scene.render.resolution_y = 512
     scene.render.resolution_percentage = 100
@@ -1142,7 +1142,8 @@ def render_preview(gltf_path: Path, output_path: Path) -> None:
     scene.render.filepath = str(output_path)
 
     world = bpy.data.worlds.new("Preview World")
-    world.use_nodes = True
+    if world.node_tree is None:
+        world.use_nodes = True
 
     background = world.node_tree.nodes.get("Background")
     background.inputs["Color"].default_value = (
