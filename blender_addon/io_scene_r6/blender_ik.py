@@ -310,7 +310,7 @@ def _body_helper_links(arm, prefix, objects):
 
         while name != hips:
             if name in seen or name not in tree:
-                raise RuntimeError("Invalid body helper hierachy: " + name)
+                raise RuntimeError("Invalid body helper hierarchy: " + name)
 
             seen.add(name)
             name = tree[name]

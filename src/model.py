@@ -19,6 +19,7 @@ from src.tint import bake_tinted_material
 from src.gltf import (
     MaterialTextures,
     invert_gltf_matrix,
+    invert_matrix,
     multiply_matrices,
     siege_to_gltf_matrix,
     transpose_matrix,
@@ -269,8 +270,8 @@ def _gltf_multiply(left: tuple[float, ...], right: tuple[float, ...]) -> tuple[f
         )
     )
 
-def _pose_to_gltf_matrix(transform: BoneTransform) -> tuple[float, ...]:
-    """Convert a Siege translation and quaternion into a glTF matrix"""
+def _pose_to_siege_matrix(transform: BoneTransform) -> tuple[float, ...]:
+    """Build a Siege row-vector matrix from a translation and quaternion"""
 
     x, y, z, w = transform.rotation
 
@@ -304,7 +305,10 @@ def _pose_to_gltf_matrix(transform: BoneTransform) -> tuple[float, ...]:
         1.0,
     )
 
-    return siege_to_gltf_matrix(siege_row_matrix)
+    return siege_row_matrix
+
+def _pose_to_gltf_matrix(transform: BoneTransform) -> tuple[float, ...]:
+    return siege_to_gltf_matrix(_pose_to_siege_matrix(transform))
 
 def _default_joint_node_matrices(binding: MeshBinding) -> tuple[tuple[float, ...], ...]:
     """Return explicit glTF joint matrices for one binding"""
@@ -1304,35 +1308,36 @@ _GADGET_POSES = {
     0x6175F5EF52: _GadgetPose(0x6191BB24AF, (0x6146089EDC,), display_upright=True), # Rauora, double
 }
 
-def _read_gadget_bone_matrix(payload: bytes, bone: int, *, is_root: bool) -> tuple[float, ...]:
-    signature = struct.pack("<II", 0x7435F76B, bone)
+def _read_skeleton_pose(payload: bytes, bone: int, *, is_root: bool) -> BoneTransform:
+    """Read the unique world pose stored in a source skeleton node"""
+
     kind = 3 if is_root else 2
-    match = None
+    signature = struct.pack("<IIB", 0x7435F76B, bone, kind)
     offset = payload.find(signature)
-    while offset >= 0:
-        if offset + 8 < len(payload) and payload[offset + 8] == kind:
-            if match is not None:
-                raise ValueError("Missing or ambiguous gadget state bone")
-            match = offset
-        offset = payload.find(signature, offset + 1)
 
-    if match is None:
-        raise ValueError("Missing or ambiguous gadget state bone")
+    if offset < 0 or payload.find(signature, offset + 1) >= 0:
+        raise ValueError(f"Missing or ambiguous skeleton bone {bone:08X}")
 
-    pose_offset = match + (22 if is_root else 30)
+    pose_offset = offset + (22 if is_root else 30)
+
     if pose_offset + 64 > len(payload):
-        raise ValueError("Gadget state bone layout changed")
+        raise ValueError(f"Truncated skeleton pose for {bone:08X}")
 
     tag, reserved, pose_type = struct.unpack_from("<III", payload, pose_offset - 12)
+
     if (tag & 0xFFFF0000) != 0xFBF80000 or reserved != 0 or pose_type != 0x49BD46F3:
-        raise ValueError("Unsupported gadget state bone pose")
+        raise ValueError(f"Unsupported skeleton pose for {bone:08X}")
 
     values = struct.unpack_from("<16f", payload, pose_offset)
     rotation = values[4:8]
-    if not all(math.isfinite(value) for value in values) or abs(sum(q * q for q in rotation) -  1.0) > 0.001:
-        raise ValueError("Invalid gadget state bone pose")
 
-    return _pose_to_gltf_matrix(BoneTransform(bone, values[:3], rotation))
+    if not all(math.isfinite(v) for v in values) or abs(sum(q * q for q in rotation) - 1.0) > 0.001:
+        raise ValueError(f"Invalid skeleton pose for {bone:08X}")
+
+    return BoneTransform(bone, values[:3], rotation)
+
+def _read_gadget_bone_matrix(payload: bytes, bone: int, *, is_root: bool) -> tuple[float, ...]:
+    return _pose_to_gltf_matrix(_read_skeleton_pose(payload, bone, is_root=is_root))
 
 def _gadget_local_pose(graph, source, channels):
     local = {}
@@ -1689,6 +1694,48 @@ def _align_tachanka_head(bindings: dict[int, MeshBinding], index: AssetIndex) ->
         for uid, binding in bindings.items()
     }
 
+def _restore_left_forearm(part, payload, skeletons):
+    """Restore the unweighted elbow joint omitted from 2 body skin tables"""
+
+    if part.uid not in (0x33B80B99F5, 0x29E1B733CA): # Thunderbird, Warden
+        return part
+
+    upper, forearm, hand = 0xEB830ADA, 0x89B93A80, 0xB675F36C
+    binding = part.binding
+
+    if binding is None or forearm in binding.bone_ids:
+        return part
+
+    graphs = skeletons.get(part.uid, ())
+
+    if len(graphs) != 1 or graphs[0].get(hand) != forearm or graphs[0].get(forearm) != upper:
+        raise ValueError(f"Unexpected left arm hierarchy for {part.uid:016X}")
+
+    frames = _default_joint_node_matrices(binding)
+
+    for uid in (upper, hand):
+        if binding.bone_ids.count(uid) != 1:
+            raise ValueError(f"Missing or ambiguous arm joint {uid:08X}")
+
+        expected = frames[binding.bone_ids.index(uid)]
+        actual = _pose_to_gltf_matrix(_read_skeleton_pose(payload, uid, is_root=False))
+
+        if max(abs(a - b) for a, b in zip(actual, expected)) > 0.0001:
+            raise ValueError(f"Left arm bind pose mismatch for {uid:08X}")
+
+    pose = _read_skeleton_pose(payload, forearm, is_root=False)
+    inverse = invert_matrix(_pose_to_siege_matrix(pose))
+
+    # Append after palette resolution so every existing vertex keeps its joint indices
+    restored = replace(
+        binding,
+        bone_ids=binding.bone_ids + (forearm,),
+        inverse_bind_matrices=binding.inverse_bind_matrices + (inverse,),
+        joint_node_matrices=frames + (_pose_to_gltf_matrix(pose),),
+    )
+
+    return replace(part, binding=restored)
+
 def _prepare_mesh_bindings(model_uid: int, model_payload: bytes | None, index: AssetIndex, selected_mesh_uids: set[int] | None) -> dict[int, MeshBinding]:
     bindings = {}
     if model_payload is not None:
@@ -1929,6 +1976,9 @@ def export_model(model_uid: int, children: Mapping[int, Iterable[int]], index: A
     part_count = len(parts)
     vertex_count = sum(len(part.vertices) for part in parts)
     triangle_count = sum(len(island.faces) for part in export_parts for island in part.islands)
+    skeletons = resolve_model_skeletons(model_payload, index) if model_payload is not None else {}
+
+    export_parts = tuple(_restore_left_forearm(part, model_payload, skeletons) for part in export_parts)
 
     gltf_path = write_gltf(
         model_uid,
@@ -1938,7 +1988,7 @@ def export_model(model_uid: int, children: Mapping[int, Iterable[int]], index: A
         normal=normal,
         specular=specular,
         material_textures=material_textures or None,
-        skeletons=resolve_model_skeletons(model_payload, index) if model_payload is not None else {},
+        skeletons=skeletons,
         head_bone_ids=source_head_bone_ids(model_payload) if model_payload is not None else ()
     )
 

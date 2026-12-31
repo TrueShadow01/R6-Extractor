@@ -22,7 +22,7 @@ from src.operator_registry import read_operator_registry
 from src.model import operator_model_jobs
 from src import game_paths
 
-CACHE_VERSION = 102
+CACHE_VERSION = 103
 MANIFEST_NAME = "preview.json"
 GENERATION_LENGTH = 24
 _UID_RE = re.compile(r"[0-9A-F]{16}")
