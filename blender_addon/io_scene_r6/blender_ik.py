@@ -393,6 +393,7 @@ def connect_operator_head(body, objects, *, allow_no_head=False):
 
     parents = source_parent_map((body, *heads))
     plans, head_frames, head_sources = [], [], []
+    nested_heads = []
     bpy.context.view_layer.update()
 
     for arm in heads:
@@ -406,15 +407,19 @@ def connect_operator_head(body, objects, *, allow_no_head=False):
                 head_frames.append(arm.matrix_world @ bone.matrix)
                 head_sources.append((arm, bone))
 
-            # Descendants inherit the motion of their connected root
+            # IK drives the separate Head directly so it inherits the spine only once
             if bone.parent is not None:
-                continue
+                if uid != "07C159A2" or not body.get("r6_experimental_ik"):
+                    continue
+                if arm.data.users != 1 or bone.bone.use_connect or arm.hide_get():
+                    raise RuntimeError("Cannot safely reconnect head: " + bone.name)
+                nested_heads.append((arm, bone.name, bone.parent.name))
             if bone.constraints:
                 raise RuntimeError("Head joint already has constraints: " + bone.name)
 
             source_target = source_parent_target(uid, parents, set(by_id) | {"07C159A2"})
 
-            if uid in by_id:
+            if uid == "07C159A2" or uid in by_id:
                 if uid in ambiguous_ids:
                     raise RuntimeError("Ambiguous body target: " + uid)
                 target_id = uid
@@ -428,7 +433,7 @@ def connect_operator_head(body, objects, *, allow_no_head=False):
             else:
                 raise RuntimeError("Unsupported head joint: " + str(uid))
 
-            plans.append((arm, bone, target_id))
+            plans.append((arm, bone.name, target_id))
 
     mechanical = allow_no_head and "07C159A2" not in by_id and not head_frames and all(target_id in by_id for _, _, target_id in plans)
 
@@ -478,12 +483,28 @@ def connect_operator_head(body, objects, *, allow_no_head=False):
         for bone in arm.pose.bones
     ]
 
+    detached = []
+
+    def set_head_parent(arm, name, parent):
+        bpy.ops.object.select_all(action="DESELECT")
+        arm.select_set(True)
+        bpy.context.view_layer.objects.active = arm
+
+        try:
+            bpy.ops.object.mode_set(mode="EDIT")
+            bones = arm.data.edit_bones
+            bones[name].parent = bones[parent] if parent else None
+        finally:
+            if arm.mode != "OBJECT":
+                bpy.ops.object.mode_set(mode="OBJECT")
+            arm.select_set(False)
+
     try:
         if "07C159A2" not in by_id and not mechanical:
             if body.data.users != 1:
                 raise RuntimeError("Body armature data is shared")
 
-            # newly created Head becomes the neares ancestor for some helpers
+            # newly created Head becomes the nearest ancestor for some helpers
             available = set(by_id) | {"07C159A2"}
             head_helpers = []
 
@@ -520,7 +541,12 @@ def connect_operator_head(body, objects, *, allow_no_head=False):
             by_id["07C159A2"] = created_bone
             bpy.context.view_layer.update()
 
-        for arm, bone, uid in plans:
+        for arm, name, parent in nested_heads:
+            detached.append((arm, name, parent))
+            set_head_parent(arm, name, None)
+
+        for arm, name, uid in plans:
+            bone = arm.pose.bones[name]
             target = body.pose.bones[by_id[uid]]
             item = bone.constraints.new("CHILD_OF")
             constraints.append((bone, item))
@@ -549,6 +575,9 @@ def connect_operator_head(body, objects, *, allow_no_head=False):
 
         for bone, item in reversed(constraints):
             bone.constraints.remove(item)
+
+        for arm, name, parent in reversed(detached):
+            set_head_parent(arm, name, parent)
 
         if created_bone:
             bpy.context.view_layer.objects.active = body
