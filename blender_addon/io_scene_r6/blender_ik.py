@@ -83,6 +83,7 @@ def create_operator_ik(objects):
         for name in helper_links
     }
     created_objects, created_constraints = [], []
+    arm_axes = {}
 
     def empty(name, position, shape):
         obj = bpy.data.objects.new(name, None)
@@ -118,7 +119,16 @@ def create_operator_ik(objects):
         for upper, lower, end in chains:
             for name, child in ((upper, lower), (lower, end)):
                 b = arm.data.edit_bones[name]
-                b.length = (arm.data.edit_bones[child].head - b.head).length
+                joint = arm.data.edit_bones[child].head.copy()
+                original = (b.tail.copy(), b.roll)
+                b.length = (joint - b.head).length
+
+                # A length change alone can leave the IK tip off the next joint
+                if end.endswith("Hand") and (b.tail - joint).length > 0.0001:
+                    arm_axes[name] = original
+                    z_axis = b.z_axis.copy()
+                    b.tail = joint
+                    b.align_roll(z_axis)
 
         bpy.ops.object.mode_set(mode="OBJECT")
         bpy.context.view_layer.update()
@@ -201,7 +211,10 @@ def create_operator_ik(objects):
         for name in helper_links:
             arm.data.edit_bones[name].parent = None
         for b in arm.data.edit_bones:
-            b.length = lengths[b.name]
+            if b.name in arm_axes:
+                b.tail, b.roll = arm_axes[b.name]
+            else:
+                b.length = lengths[b.name]
         bpy.ops.object.mode_set(mode="OBJECT")
         bpy.context.view_layer.update()
         raise
