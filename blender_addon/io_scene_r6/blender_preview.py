@@ -1084,7 +1084,8 @@ def import_siege_model(gltf_path):
         for obj in bpy.data.objects
     }
 
-    result = bpy.ops.import_scene.gltf(filepath=str(gltf_path), disable_bone_shape=True, bone_heuristic="TEMPERANCE")
+    # Preserve exported joint transforms as the armature rest pose
+    result = bpy.ops.import_scene.gltf(filepath=str(gltf_path), disable_bone_shape=True, bone_heuristic="TEMPERANCE", guess_original_bind_pose=False)
     if "FINISHED" not in result:
         raise RuntimeError(f"glTF import did not finish: {gltf_path}")
 
@@ -1107,7 +1108,7 @@ def import_siege_model(gltf_path):
 def render_preview(gltf_path: Path, output_path: Path) -> None:
     bpy.ops.wm.read_factory_settings(use_empty=True)
 
-    bpy.ops.import_scene.gltf(filepath=str(gltf_path), disable_bone_shape=True, bone_heuristic="TEMPERANCE")
+    bpy.ops.import_scene.gltf(filepath=str(gltf_path), disable_bone_shape=True, bone_heuristic="TEMPERANCE", guess_original_bind_pose=False)
 
     apply_siege_materials(gltf_path)
     layout_materials_safely(bpy.data.materials)
