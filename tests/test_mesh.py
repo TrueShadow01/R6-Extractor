@@ -4,8 +4,23 @@ import unittest
 from src.mesh import (
     read_bone_palettes,
     read_lod0_islands,
+    read_skin_weights,
     read_tangent_frame
 )
+
+class SkinWeightTests(unittest.TestCase):
+    def test_duplicate_joint_weights_are_combined(self):
+        for stride, joints, raw in (
+            (0x24, (23, 3, 6, 6), (177, 57, 14, 5)),
+            (0x2C, (23, 3, 6, 0, 6, 0, 0, 0), (177, 57, 14, 0, 5, 0, 0, 0)),
+        ):
+            with self.subTest(stride=stride):
+                payload = bytes(28) + bytes(joints) + bytes(raw)
+                ids, weights = read_skin_weights(payload, 0, stride, 1, stride)
+
+                self.assertEqual(ids[0], joints)
+                self.assertEqual(weights[0][:3], (177 / 253, 57 / 253, 19 / 253))
+                self.assertFalse(any(weights[0][3:]))
 
 class MeshIslandTests(unittest.TestCase):
     def test_lod0_islands_preserve_face_ranges_and_material_ids(self):

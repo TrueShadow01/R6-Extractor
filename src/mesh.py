@@ -64,11 +64,24 @@ def read_skin_weights(payload, vbo, verts_len, num_verts, vert_len):
             for group in range(groups)
             for value in struct.unpack_from("<4B", payload, joints_offset + group * num_verts * 4 + index * 4)
         )
-        weight_values = tuple(
+        weight_values = [
             value
             for group in range(groups)
             for value in struct.unpack_from("<4B", payload, weights_offset + group * num_verts * 4 + index * 4)
-        )
+        ]
+
+        # Blender replaces repeated weights for the same joint on import
+        first_slot = {}
+        for slot, joint in enumerate(joint_values):
+            if not weight_values[slot]:
+                continue
+
+            first = first_slot.setdefault(joint, slot)
+
+            if first != slot:
+                weight_values[first] += weight_values[slot]
+                weight_values[slot] = 0
+
         total = sum(weight_values)
         normalized = tuple(value / total for value in weight_values) if total else (1.0,) + (0.0,) * (groups * 4 - 1)
         joints.append(joint_values)
