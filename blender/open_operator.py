@@ -1,4 +1,4 @@
-"""Open a prepared model in Blender 4.5 and optionally save a portable .blend file"""
+"""Open a prepared model in Blender and optionally save a portable .blend file"""
 
 import argparse
 import sys
@@ -127,8 +127,8 @@ def save_portable_blend(destination, args):
         write_file()
 
 def main():
-    if bpy.app.version[:2] != (4, 5):
-        raise RuntimeError("Blender 4.5 is required")
+    if bpy.app.version[:2] != (4, 5) and bpy.app.version[0] != 5:
+        raise RuntimeError("Blender 4.5 or 5.x is required")
 
     from io_scene_r6.blender_preview import import_siege_model, connect_fk_head
 

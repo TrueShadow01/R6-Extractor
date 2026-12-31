@@ -89,8 +89,8 @@ def menu_import(self, context):
     self.layout.operator(IMPORT_SCENE_OT_r6_operator.bl_idname, text="Rainbow Six Siege Operator")
 
 def register():
-    if bpy.app.version[:2] != (4, 5):
-        raise RuntimeError("This add-on requires Blender 4.5.")
+    if bpy.app.version[:2] != (4, 5) and bpy.app.version[0] != 5:
+        raise RuntimeError("This add-on requires Blender 4.5 or 5.x.")
 
     bpy.utils.register_class(IMPORT_SCENE_OT_r6_operator)
     bpy.types.TOPBAR_MT_file_import.append(menu_import)

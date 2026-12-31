@@ -995,9 +995,7 @@ def organize_fk_bones(arm, head_name):
             collection.unassign(bone)
         groups[group].assign(bone)
 
-        bone.hide = False
         bone.hide_select = False
-        bone.select = False
 
     for collection in arm.data.collections_all:
         collection.is_solo = False
@@ -1042,7 +1040,10 @@ def connect_fk_head(objects):
     body.select_set(True)
     bpy.context.view_layer.objects.active = body
 
-    for bone in body.data.bones:
+    selectable = body.pose.bones if bpy.app.version[0] >= 5 else body.data.bones
+
+    for bone in selectable:
+        bone.hide = False
         bone.select = False
 
     selected_name = head_name
@@ -1059,7 +1060,7 @@ def connect_fk_head(objects):
             and bone.name.endswith("_Spine2")
         )
 
-    body.data.bones[selected_name].select = True
+    selectable[selected_name].select = True
     body.data.bones.active = body.data.bones[selected_name]
     body.show_in_front = True
 

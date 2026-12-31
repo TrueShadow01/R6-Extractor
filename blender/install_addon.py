@@ -1,4 +1,4 @@
-"""Build and install the R6 add-on into Blender 4.5"""
+"""Build and install the R6 add-on into the selected Blender version"""
 
 import re
 import sys
@@ -6,6 +6,10 @@ import tempfile
 from pathlib import Path
 from zipfile import ZipFile, ZIP_DEFLATED
 from app_runtime import resource_directory, run_external
+
+def supported_blender_version(output):
+    match = re.search(r"^Blender ((?:4\.5|5\.\d+)\.\d+)\b", output, re.MULTILINE)
+    return match.group(1) if match else None
 
 def install(blender):
     blender = Path(blender).resolve()
@@ -21,11 +25,13 @@ def install(blender):
         timeout=30,
         check=True,
     )
-    match = re.search(r"^Blender (\d+)\.(\d+)\.(\d+)", version.stdout, re.MULTILINE)
-    if not match or tuple(map(int, match.groups()[:2])) != (4, 5):
-        raise RuntimeError("Select Blender 4.5, other versions are not supported.")
 
-    print(f"Detected Blender {'.'.join(match.groups())}", flush=True)
+    detected = supported_blender_version(version.stdout)
+
+    if not detected:
+        raise RuntimeError("Select Blender 4.5 or 5.x.")
+
+    print(f"Detected Blender {detected}", flush=True)
 
     addon = resource_directory() / "blender_addon" / "io_scene_r6"
     sources = {
@@ -50,8 +56,8 @@ import bpy
 import addon_utils
 import sys
 
-if bpy.app.version[:2] != (4, 5):
-    raise RuntimeError("Blender 4.5 is required")
+if bpy.app.version[:2] != (4, 5) and bpy.app.version[0] != 5:
+    raise RuntimeError("Blender 4.5 or 5.x is required")
 
 module = "io_scene_r6"
 addon_utils.disable(module, default_set=True)
@@ -85,7 +91,7 @@ print("R6 add-on installed and enabled:", sys.modules[module].__file__)
             check=True
         )
 
-    print("Blender 4.5 add-on installation complete.", flush=True)
+    print("R6 add-on installation complete.", flush=True)
 
 if __name__ == "__main__":
     try:

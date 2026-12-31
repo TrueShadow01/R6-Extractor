@@ -1,6 +1,6 @@
-"""Blender 4.5 executable selection, add-on installation and model launch"""
+"""Blender executable selection, add-on installation and model launch"""
 
-import re
+from blender.install_addon import supported_blender_version
 from pathlib import Path
 
 from PySide6.QtCore import QProcess
@@ -21,7 +21,7 @@ class BlenderIntegration:
     def choose_executable(self):
         w = self.window
         parent = w.blender_edit.window() if w.blender_edit.isVisible() else w
-        filename, _ = QFileDialog.getOpenFileName(parent, "Choose Blender 4.5", w.blender_edit.text().strip(), "Blender executable (blender.exe)")
+        filename, _ = QFileDialog.getOpenFileName(parent, "Choose Blender 4.5 or 5.x", w.blender_edit.text().strip(), "Blender executable (blender.exe)")
         if filename:
             w.blender_edit.setText(filename)
         return filename
@@ -35,7 +35,7 @@ class BlenderIntegration:
 
         path = Path(value)
         if not path.is_file():
-            self.window.report_error("Choose an existing Blender 4.5 executable.")
+            self.window.report_error("Choose an existing Blender executable.")
             return None
         return path.resolve()
 
@@ -57,13 +57,13 @@ class BlenderIntegration:
             if w.export_process is not process:
                 return
             if status == QProcess.ExitStatus.NormalExit and code == 0:
-                w.finish_export(True, "R6 add-on installed and enabled in Blender 4.5")
+                w.finish_export(True, "R6 add-on installed and enabled in Blender")
             else:
                 w.finish_export(False, f"Blender installation failed (exit {code}), see log.")
 
         process = w.prepare_process(installed, script.parent)
         w.log.appendPlainText(f"Checking and installing into {blender}")
-        w.statusBar().showMessage("Installing Blender 4.5 add-on...")
+        w.statusBar().showMessage("Installing the R6 Blender add-on...")
         process.start_worker("install", [blender])
 
     def _save_destination(self, model):
@@ -137,9 +137,9 @@ class BlenderIntegration:
         def checked(code, status):
             if w.export_process is not process:
                 return
-            version = re.search(r"^Blender 4\.5\.\d+", "".join(output), re.MULTILINE)
+            version = supported_blender_version("".join(output))
             if status != QProcess.ExitStatus.NormalExit or code != 0 or not version:
-                w.finish_export(False, "Select Blender 4.5 to open this model.")
+                w.finish_export(False, "Select Blender 4.5 or 5.x to open this model.")
                 return
 
             try:

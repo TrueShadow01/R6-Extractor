@@ -233,7 +233,7 @@ class MainWindow(QMainWindow):
         )
 
         blender = dialog.page(
-            "Blender", "Blender 4.5",
+            "Blender", "Blender 4.5 / 5.x",
             "Choose blender.exe to open exported models and install the R6 add-on."
         )
 
@@ -243,7 +243,7 @@ class MainWindow(QMainWindow):
         )
 
         self.install_button = dialog.action(
-            blender, "Install Blender 4.5 Add-On", self.blender.install_addon
+            blender, "Install R6 Blender Add-On", self.blender.install_addon
         )
 
         storage = dialog.page(

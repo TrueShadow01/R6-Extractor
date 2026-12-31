@@ -1,4 +1,4 @@
-"""Optional Blender 4.5 IK controls for an imported R6 body"""
+"""Optional Blender IK controls for an imported R6 body"""
 import math
 import bpy
 from mathutils import Matrix
