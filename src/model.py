@@ -1736,6 +1736,68 @@ def _restore_left_forearm(part, payload, skeletons):
 
     return replace(part, binding=restored)
 
+def _restore_iana_feet(part, payload, skeletons):
+    """Restore Unit Designation's ankle joints above the weighted boot chains"""
+
+    if part.uid != 0x59FF6F26AD:
+        return part
+
+    binding = part.binding
+
+    # Leg, foot, boot, toe
+    chains = (
+        (0x060DF401, 0x58988870, 0x2C00D389, 0x97E7EB65), # Left
+        (0x863D09FC, 0x9B14362C, 0x3EAE2763, 0x722C1457), # Right
+    )
+
+    if binding is None or all(foot in binding.bone_ids for _, foot, _, _ in chains):
+        return part
+
+    graphs = skeletons.get(part.uid, ())
+
+    if len(graphs) != 1 or binding.joint_node_matrices:
+        raise ValueError("Unexpected Iana Elite skeleton or bind space")
+
+    graph = graphs[0]
+
+    def source(uid):
+        return _pose_to_siege_matrix(_read_skeleton_pose(payload, uid, is_root=False))
+
+    def bind_to_source(uid):
+        matrix = binding.inverse_bind_matrices[binding.bone_ids.index(uid)]
+        return multiply_matrices(matrix, source(uid))
+
+    ids = []
+    inverses = []
+
+    for leg, foot, boot, toe in chains:
+        if foot in binding.bone_ids:
+            continue
+
+        if any(binding.bone_ids.count(uid) != 1 for uid in (leg, boot, toe)):
+            raise ValueError(f"Missing or ambiguous boot chain for {foot:08X}")
+
+        if graph.get(foot) != leg or graph.get(boot) != foot or graph.get(toe) != boot:
+            raise ValueError(f"Unexpected boot hierarchy for {foot:08X}")
+
+        # The boot and toe must agree on the offset from mesh to skeleton space
+        offset = bind_to_source(boot)
+        check = bind_to_source(toe)
+
+        if max(abs(a - b) for a, b in zip(offset, check)) > 0.0001:
+            raise ValueError(f"Inconsistent boot bind pose for {foot:08X}")
+
+        ids.append(foot)
+        inverses.append(multiply_matrices(offset, invert_matrix(source(foot))))
+
+    restored = replace(
+        binding,
+        bone_ids=binding.bone_ids + tuple(ids),
+        inverse_bind_matrices=binding.inverse_bind_matrices + tuple(inverses),
+    )
+
+    return replace(part, binding=restored)
+
 def _prepare_mesh_bindings(model_uid: int, model_payload: bytes | None, index: AssetIndex, selected_mesh_uids: set[int] | None) -> dict[int, MeshBinding]:
     bindings = {}
     if model_payload is not None:
@@ -1979,6 +2041,7 @@ def export_model(model_uid: int, children: Mapping[int, Iterable[int]], index: A
     skeletons = resolve_model_skeletons(model_payload, index) if model_payload is not None else {}
 
     export_parts = tuple(_restore_left_forearm(part, model_payload, skeletons) for part in export_parts)
+    export_parts = tuple(_restore_iana_feet(part, model_payload, skeletons) for part in export_parts)
 
     gltf_path = write_gltf(
         model_uid,
