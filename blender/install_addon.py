@@ -96,7 +96,7 @@ print("R6 add-on installed and enabled:", sys.modules[module].__file__)
 if __name__ == "__main__":
     try:
         if len(sys.argv) != 2:
-            raise RuntimeError("Usage: install_blender_addon.py <blender.exe>")
+            raise RuntimeError("Usage: py -3.11 -m blender.install_addon <blender.exe>")
         install(sys.argv[1])
     except Exception as error:
         print(f"ERROR: {error}", file=sys.stderr, flush=True)

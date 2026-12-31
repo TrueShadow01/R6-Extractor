@@ -1,4 +1,5 @@
 """Generate contact sheets without changing audit results or reviews"""
+import argparse
 import base64
 import hashlib
 import html
@@ -314,13 +315,14 @@ class GalleryCapture(PreviewWidget):
         )
 
 def main(arguments=None):
-    arguments = list(sys.argv[1:] if arguments is None else arguments)
-    if len(arguments) > 1:
-        raise ValueError("Gallery accepts at most 1 audit report path")
+    parser = argparse.ArgumentParser(prog="R6Worker.exe --worker audit-gallery", description="Generate the material audit gallery.")
+    parser.add_argument("report", nargs="?", type=Path, help="Path to audit.json")
+    args = parser.parse_args(arguments)
 
     path = (
-        Path(arguments[0]).resolve()
-        if arguments else application_directory() / "output" / "material-audit" / "audit.json"
+        args.report.resolve()
+        if args.report is not None
+        else application_directory() / "output" / "material-audit" / "audit.json"
     )
 
     app = QApplication([sys.argv[0]])

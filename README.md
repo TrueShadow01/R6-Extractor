@@ -10,13 +10,13 @@ A Windows tool for exploring Rainbow Six Siege assets. Preview and export operat
 
 ## Standalone setup
 
-Requires 64-bit Windows, a local Rainbow Six Siege installation and a compatible Oodle runtime. Blender 4.5 is required for the Blender import workflow. The standalone build runs without a separate Python installation.
+Requires 64-bit Windows, a local Rainbow Six Siege installation and a compatible Oodle runtime. Blender 4.5 LTS or Blender 5.x is required for the Blender import workflow. The standalone build runs without a separate Python installation.
 
 1. Extract the entire release ZIP into a folder.
 2. Keep `R6ForgeExtractor.exe`, `R6Worker.exe` and `_internal` together.
 3. Launch **R6ForgeExtractor.exe**.
 4. Open **Settings** (`Ctrl+,`) and select your Siege installation folder under **General**. The folder must contain `datapc64.forge`.
-5. If you plan to use Blender, select your Blender 4.5 executable under **Blender**.
+5. If you plan to use Blender, open **Settings → Blender** and select a detected installation or manually browse for `blender.exe`. The extractor prefers Blender 4.5 LTS when available, followed by the newest detected supported version.
 
 Settings are saved automatically. Path indicators show whether the expected files were found.
 
@@ -81,7 +81,7 @@ Only folders relevant to the selected asset are created. Exports include glTF ge
 ### Open in Blender
 
 1. Close Blender and open **Settings → Blender**.
-2. Select your Blender 4.5 executable and click **Install Blender 4.5 Add-On**. Repeat after importer updates.
+2. Select a detected Blender installation or browse for `blender.exe`, then click **Install R6 Blender Add-On**. Install the add-on separately for each Blender version you use and repeat after importer updates.
 3. Select a successfully exported asset.
 4. Optionally configure **Blender Options** next to the **Open** button.
 5. Click **Open**.
@@ -89,7 +89,7 @@ Only folders relevant to the selected asset are created. Exports include glTF ge
 Available Blender options:
 
 - **Create experimental IK controls:** adds optional posing controls to supported operator rigs.
-- **Save as portable .blend:** packs textures into the Blender file and includes an R6 Export Report in the Scripting workspace.
+- **Save as portable .blend:** packs textures into the Blender file and opens the Scripting workspace with an embedded R6 Export Report. Saved files can be reopened without the original export folder or the R6 Blender add-on.
 
 Existing portable Blender files can be overwritten after confirmation.
 
@@ -121,13 +121,27 @@ The add-on imports geometry and applies the existing materials. Ordinary glTF im
 
 To import an existing export manually, use **File → Import → Rainbow Six Siege Operator** in Blender. Select the operator folder containing `body` and `head`.
 
-**Blender 4.5 is required.**
+**Supported Blender versions:** Blender 4.5 LTS and Blender 5.x.
 
-FK posing uses Blender’s Pose Mode. The R6 importer adjusts bone display lengths and enables In Front for easier selection. Head hierarchy and deformation support still vary by operator. 
+Compatibility has been verified with Blender 4.5.5 and 5.1.1.
 
-On supported operators FK import combines the head and body into one armature and selects its head bone. Enter Pose Mode and rotate that bone with R. It may be named R6_Head or retain its imported Head name. 
+### FK posing
 
-Unsupported head mappings produce a warning and retain separate armatures.
+The default import workflow combines supported operator armatures into a single FK rig while preserving the original skin weights and joint transforms.
+
+Bones are organized into three collections:
+
+- **Body:** primary posing bones, including limbs, fingers and the head where available.
+- **Face:** facial bones and applicable mechanical head controls.
+- **Helpers:** additional deformation and supporting bones.
+
+The importer adjusts bone display lengths and enables **In Front** for easier selection.
+
+Enter Pose Mode and rotate the selected head bone with `R`. Depending on the operator, it may retain its imported name or be named `R6_Head`.
+
+Operators without a unified head control may use separate facial or mechanical controls. Blender displays a warning when head setup is incomplete.
+
+Switching between Rest Position and Pose Position preserves the imported model's alignment on supported rigs.
 
 ## Experimental IK Support
 
