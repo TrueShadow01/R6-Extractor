@@ -1798,6 +1798,49 @@ def _restore_iana_feet(part, payload, skeletons):
 
     return replace(part, binding=restored)
 
+def _align_elite_body(model_uid, payload, bindings):
+    """Align the body skin to the source skeleton without moving the holster"""
+    geometry = {
+        0x1FE7E5B140: 0x1FE7E5CF62, # Blitz - Panzerstärke
+        0x5B18A6E54E: 0x5B18A6E586, # Finka - QCR Exo Prototype NH02
+    }.get(model_uid)
+
+    if geometry is None:
+        return bindings
+
+    body = bindings.get(geometry)
+    if body is None or body.joint_node_matrices:
+        raise ValueError(f"Unexpected Elite body binding for {model_uid:016X}")
+
+    def shifted(frame, offset):
+        position = tuple(a + b for a, b in zip(frame[12:15], offset))
+        return frame[:12] + position + frame[15:]
+
+    frames = _default_joint_node_matrices(body)
+
+    # Both upper arms and the left foot must agree on 1 translation
+    offset = None
+
+    for uid in (0xEB830ADA, 0x6BB3F727, 0x58988870):
+        if body.bone_ids.count(uid) != 1:
+            raise ValueError(f"Missing or ambiguous Elite body joint {uid:08X}")
+
+        frame = frames[body.bone_ids.index(uid)]
+        source = _pose_to_gltf_matrix(_read_skeleton_pose(payload, uid, is_root=False))
+
+        if offset is None:
+            offset = tuple(source[i] - frame[i] for i in range(12, 15))
+
+        if not all(abs(a - b) <= 0.0001 for a, b in zip(source, shifted(frame, offset))):
+            raise ValueError(f"Elite body alignment mismatched at {uid:08X}")
+
+    aligned = tuple(shifted(frame, offset) for frame in frames)
+
+    return {
+        **bindings,
+        geometry: replace(body, joint_node_matrices=aligned)
+    }
+
 def _prepare_mesh_bindings(model_uid: int, model_payload: bytes | None, index: AssetIndex, selected_mesh_uids: set[int] | None) -> dict[int, MeshBinding]:
     bindings = {}
     if model_payload is not None:
@@ -1810,6 +1853,7 @@ def _prepare_mesh_bindings(model_uid: int, model_payload: bytes | None, index: A
         bindings = resolve_static_attachment_bindings(model_payload, bindings)
         bindings = resolve_attachment_frames(bindings)
         bindings = resolve_static_face_bindings(bindings, model_payload)
+        bindings = _align_elite_body(model_uid, model_payload, bindings)
 
     if model_uid == 0x156B734234:
         bindings = _align_tachanka_head(bindings, index)
