@@ -784,6 +784,12 @@ def _apply_gadget_surface(material: dict, model_uid: int, slot: MaterialTextures
     material.setdefault("extras", {})["siegeMaterialApproximation"] = note
 
 def _apply_gadget_optics(material: dict, model_uid: int, slot: MaterialTextures) -> None:
+    # Smoke's hose and backpack fittings share a non-glass atlas
+    if model_uid in (0x156B735356, 0x156B7341AD) and slot.material_uid == 0x9954978CD and slot.shader_uid == 0x99E2C950:
+        material["alphaMode"] = "OPAQUE"
+        material["pbrMetallicRoughness"]["baseColorFactor"][3] = 1.0
+        return
+
     slot, shield_note = _prepare_shield_material(material, model_uid, slot)
     apply_optical_preview(material, slot)
 
