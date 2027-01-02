@@ -95,7 +95,7 @@ def create_operator_ik(objects):
         obj.empty_display_type = shape
         obj.empty_display_size = 0.06
         obj.show_in_front = True
-        obj.location = position
+        obj.delta_location = position
         return obj
 
     def constraint(bone, kind, name):
@@ -806,8 +806,8 @@ def _add_neck_follow(body, head, control, heads, created):
                         copy.owner_space = "LOCAL"
                     continue
             else:
-                # Avoid applying movement twice to exisiting neck attachments
-                link = neck.constraints.get("R6 neck follow")
+                # Avoid applying movement twice to existing neck attachments
+                link = neck.constraints.get("R6 body follow")
                 if not link or link.target != body or link.subtarget != spine.name:
                     continue
 

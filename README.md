@@ -160,7 +160,8 @@ On supported rigs, use the controls in Blender's Object Mode:
 - Hand and foot targets remain stationary during body movement. Keep poses within the limbs' reach
 - Move hand and foot cubes with **G**
 - Rotate hand and foot cubes with **R**
-- Reset hand and foot rotations to their original orientation with **Alt + R**
+- Reset control positions with **Alt + G** and rotations with **Alt + R**
+- Select all visible IK controls and use both shortcuts to restore the original pose
 - Wrist rotation automatically distributes twist along supported forearm bones to reduce pinching around gloves and sleeves
 - Knee poles automatically follow leg movement to reduce knee flipping
 - Move knee spheres with **G** to adjust bending direction and reset their manual offset with **Alt + G**
