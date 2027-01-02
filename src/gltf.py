@@ -1143,8 +1143,11 @@ def write_gltf(model_uid: int, parts: Iterable[MeshPartLike], output_directory: 
                         filter(None, (extras.get("siegeMaterialApproximation"), note))
                     )
 
-        # Iana Unit Designation sleeve feathers use diffuse alpha for cutouts
-        if model_uid == 0x59FF6EF5F0 and slot_textures.material_uid == 0x59FF6EF55D and slot_textures.shader_uid == 0x1397A32F38 and slot_textures.diffuse == "00000056611FF07F.png":
+        # Diffuse alpha cuts out the fur and feather cards on these outfits.
+        if slot_textures.shader_uid == 0x1397A32F38 and (model_uid, slot_textures.material_uid, slot_textures.diffuse) in (
+            (0x59FF6EF5F0, 0x59FF6EF55D, "00000056611FF07F.png"), # Iana Elite
+            (0x634CD50133, 0x634CD5011E, "000000636794FB14.png"), # Ram Elite
+        ):
             material.update(
                 alphaMode="MASK",
                 alphaCutoff=0.5,
