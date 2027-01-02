@@ -162,6 +162,39 @@ def create_operator_ik(objects):
             reference = [b.matrix.copy() for b in bones]
             ik.pole_target = empty(f"R6_{joint}Pole_{side}_{arm.name}", position, "SPHERE")
 
+            if joint == "Knee" and bones[0].parent is not None:
+                # Follow the hip from outside the IK chain
+                hip = arm.matrix_world @ bones[0].head
+                axis = ik.target.matrix_world.translation - hip
+
+                frame = empty(
+                    f"R6_KneeFrame_{side}_{arm.name}",
+                    (0, 0, 0),
+                    "PLAIN_AXES"
+                )
+                frame.parent = arm
+                frame.parent_type = "BONE"
+                frame.parent_bone = bones[0].parent.name
+                frame.hide_select = True
+                bpy.context.view_layer.update()
+
+                basis = axis.to_track_quat("Y", "Z").to_matrix().to_4x4()
+                basis.translation = hip
+                frame.matrix_world = basis
+
+                aim = frame.constraints.new("DAMPED_TRACK")
+                aim.target = ik.target
+                aim.track_axis = "TRACK_Y"
+                bpy.context.view_layer.update()
+
+                # Preserve the imported bend and leave location free for manual offsets
+                pole = ik.pole_target
+                pole.parent = frame
+                pole.delta_location = frame.matrix_world.inverted() @ position
+                pole.location.zero()
+                frame.hide_set(True)
+                bpy.context.view_layer.update()
+
             def score(angle):
                 ik.pole_angle = (angle + math.pi) % (2 * math.pi) - math.pi
                 bpy.context.view_layer.update()
