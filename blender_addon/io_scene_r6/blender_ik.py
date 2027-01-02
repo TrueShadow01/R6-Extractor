@@ -209,6 +209,37 @@ def create_operator_ik(objects):
             if joint != "Elbow":
                 continue
 
+            # Apply wrist roll only to the primary sleeve bones
+            forearm = bones[1]
+            if side == "Left":
+                twist_fractions = {"F9672918": 1 / 3, "30818F43": 2 / 3}
+            else:
+                twist_fractions = {"35EABC4C": 1 / 3, "F0F3D174": 2 / 3}
+
+            for helper in forearm.children:
+                fraction = twist_fractions.get(helper.bone.get("siegeBoneId"))
+                if not fraction or helper.constraints or not helper.name.startswith(prefix):
+                    continue
+
+                # Skip changed bind frames and let secondary cuffs inherit the motion
+                expected = forearm.head.lerp(tip.head, fraction)
+                if (helper.head - expected).length > 0.001:
+                    continue
+                if helper.y_axis.normalized().dot(forearm.y_axis.normalized()) < 0.999:
+                    continue
+
+                twist = constraint(helper, "TRANSFORM", "R6 forearm twist")
+                twist.target = arm
+                twist.subtarget = tip.name
+                twist.target_space = "LOCAL_OWNER_ORIENT"
+                twist.owner_space = "LOCAL"
+                twist.map_from = twist.map_to = "ROTATION"
+                twist.from_rotation_mode = "SWING_TWIST_Y"
+                twist.from_min_y_rot = -math.pi
+                twist.from_max_y_rot = math.pi
+                twist.to_min_y_rot = -math.pi * fraction
+                twist.to_max_y_rot = math.pi * fraction
+
             arm_bone = bones[0]
             shoulder = arm_bone.parent
 

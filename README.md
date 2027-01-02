@@ -156,6 +156,7 @@ On supported rigs, use the controls in Blender's Object Mode:
 - Move hand and foot cubes with **G**
 - Rotate hand and foot cubes with **R**
 - Reset hand and foot rotations to their original orientation with **Alt + R**
+- Wrist rotation automatically distributes twist along supported forearm bones to reduce pinching around gloves and sleeves
 - Move knee spheres to steer knee bending
 - Move the `R6_ElbowPole_Left_…` and `R6_ElbowPole_Right_…` spheres with **G** to steer elbow bending while keeping the hands on their targets
 - Move the `R6_Shoulder_Left_…` and `R6_Shoulder_Right_…` axis controls with **G** to adjust shoulder elevation and forward or backward movement
