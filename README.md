@@ -153,6 +153,11 @@ Open **Blender Options** next to the **Open** button and enable **Create experim
 
 On supported rigs, use the controls in Blender's Object Mode:
 
+- Move the `R6_Pelvis_…` circle with **G** to adjust body position or crouch
+- Rotate the pelvis with **R** to adjust hip orientation
+- Rotate the `R6_Torso_…` circle with **R** to lean or twist the upper body
+- Reset pelvis and torso adjustments with **Alt + G** and **Alt + R**
+- Hand and foot targets remain stationary during body movement. Keep poses within the limbs' reach
 - Move hand and foot cubes with **G**
 - Rotate hand and foot cubes with **R**
 - Reset hand and foot rotations to their original orientation with **Alt + R**

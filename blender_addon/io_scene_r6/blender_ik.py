@@ -104,6 +104,58 @@ def create_operator_ik(objects):
         item.name = name
         return item
 
+    def add_body_controls():
+        try:
+            chain = [
+                arm.pose.bones[find(part).name]
+                for part in ("Hips", "Spine", "Spine1", "Spine2")
+            ]
+        except RuntimeError as error:
+            print(f"Skipping R6 body controls: {error}")
+            return
+
+        if any(b.constraints for b in chain) or any(child.parent != parent for parent, child in zip(chain, chain[1:])):
+            print("Skipping R6 body controls: unsupported or constrained spine")
+            return
+
+        hips, *spine = chain
+        initial = [b.matrix.copy() for b in chain]
+
+        pelvis = empty("R6_Pelvis_" + arm.name, (0, 0, 0), "CIRCLE")
+        pelvis.empty_display_size = 0.24
+        pelvis.delta_location = arm.matrix_world @ hips.head
+        pelvis.lock_scale = (True, True, True)
+
+        torso = empty("R6_Torso_" + arm.name, (0, 0, 0), "CIRCLE")
+        torso.parent = pelvis
+        torso.empty_display_size = 0.26
+        torso.delta_location = (
+            arm.matrix_world @ spine[-1].head
+        ) - pelvis.delta_location
+        torso.lock_location = torso.lock_scale = (True, True, True)
+
+        location = constraint(hips, "COPY_LOCATION", "R6 pelvis location")
+        location.target = pelvis
+
+        rotation = constraint(hips, "COPY_ROTATION", "R6 pelvis rotation")
+        rotation.target = pelvis
+        rotation.mix_mode = "BEFORE"
+
+        # Share the torso rotation in pelvis space, independent of bone roll
+        for segment in spine:
+            bend = constraint(segment, "COPY_ROTATION", "R6 torso bend")
+            bend.target = torso
+            bend.target_space = "LOCAL"
+            bend.owner_space = "CUSTOM"
+            bend.space_object = pelvis
+            bend.mix_mode = "BEFORE"
+            bend.influence = 1.0 / len(spine)
+
+        bpy.context.view_layer.update()
+
+        if any(abs(b.matrix[r][c] - old[r][c]) > 0.0001 for b, old in zip(chain, initial) for r in range(3) for c in range(4)):
+            raise RuntimeError("Body controls changed the starting pose")
+
     try:
         for obj in selected:
             obj.select_set(False)
@@ -307,6 +359,8 @@ def create_operator_ik(objects):
 
             if (arm_bone.head - initial).length > 0.0001:
                 raise RuntimeError(f"Shoulder control changed the pose: {side}")
+
+        add_body_controls()
 
     except Exception:
         if arm.mode != "OBJECT":
