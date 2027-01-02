@@ -1,7 +1,6 @@
 """Optional Blender IK controls for an imported R6 body"""
 import math
 import bpy
-from mathutils import Matrix
 
 def create_operator_ik(objects):
     objects = tuple(objects)
@@ -185,29 +184,27 @@ def create_operator_ik(objects):
                 if score(best) > 0.0001:
                     raise RuntimeError(f"{joint} calibration failed: {side}")
 
-            if joint == "Elbow":
-                continue
-
-            foot = bones[2]
-
-            old_pose = foot.matrix.copy()
+            tip = bones[2]
+            part = "hand" if joint == "Elbow" else "foot"
+            old_pose = tip.matrix.copy()
             target = ik.target
-            location, _, scale = target.matrix_world.decompose()
-            target.matrix_world = Matrix.LocRotScale(location, (arm.matrix_world @ old_pose).to_quaternion(), scale)
 
-            rotation = constraint(foot, "COPY_ROTATION", "R6 foot rotation")
+            # Keep the imported orientation separate from the user's rotation
+            target.delta_rotation_euler = (arm.matrix_world @ old_pose).to_euler(target.rotation_mode)
+
+            rotation = constraint(tip, "COPY_ROTATION", f"R6 {part} rotation")
             rotation.target = target
             rotation.owner_space = rotation.target_space = "WORLD"
             rotation.mix_mode = "REPLACE"
 
             bpy.context.view_layer.update()
             error = max(
-                abs(foot.matrix[r][c] - old_pose[r][c])
+                abs(tip.matrix[r][c] - old_pose[r][c])
                 for r in range(4)
                 for c in range(4)
             )
             if error > 0.0001:
-                raise RuntimeError("Foot rotation changed the pose: " + side)
+                raise RuntimeError(f"{part.capitalize()} rotation changed the pose: {side}")
     except Exception:
         if arm.mode != "OBJECT":
             bpy.ops.object.mode_set(mode="OBJECT")
