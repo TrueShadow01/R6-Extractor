@@ -156,6 +156,7 @@ On supported rigs, use the controls in Blender's Object Mode:
 - Move hand and foot cubes with **G**
 - Rotate foot cubes with **R**
 - Move knee spheres to steer knee bending
+- Move the `R6_ElbowPole_Left_…` and `R6_ElbowPole_Right_…` spheres with **G** to steer elbow bending while keeping the hands on their targets
 - Move or rotate the larger `R6_HeadControl_…` sphere with **G** or **R**. Use small head translations. The neck does not bend automatically toward the control
 
 Supported head rigs also receive shorter bone displays. Head connection or control creation can fail independently of body IK. 

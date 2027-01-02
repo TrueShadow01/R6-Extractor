@@ -60,20 +60,24 @@ def create_operator_ik(objects):
     bpy.context.view_layer.update()
     poles = {}
 
-    for side in ("Left", "Right"):
-        hip, knee, ankle = [
-            arm.matrix_world @ arm.pose.bones[find(side + p).name].head
-            for p in ("UpLeg", "Leg", "Foot")
+    for upper, lower, end in chains:
+        joint = "Elbow" if end.endswith("Hand") else "Knee"
+        side = "Left" if end.endswith(("_LeftHand", "_LeftFoot")) else "Right"
+        start, middle, tip = [
+            arm.matrix_world @ arm.pose.bones[name].head
+            for name in (upper, lower, end)
         ]
-        axis = ankle - hip
+        axis = tip - start
         if axis.length < 0.001:
-            raise RuntimeError("Collapsed leg: " + side)
+            raise RuntimeError(f"Collapsed {side} {joint} chain")
 
-        bend = knee - (hip + axis * ((knee - hip).dot(axis) / axis.length_squared))
+        bend = middle - (start + axis * ((middle - start).dot(axis) / axis.length_squared))
         if bend.length < 0.002:
-            raise RuntimeError("Knee too straight to derive a pole: " + side)
+            raise RuntimeError(f"{joint} too straight to derive a pole: {side}")
 
-        poles[side] = knee + bend.normalized() * ((knee - hip).length + (ankle - knee).length) * 0.75
+        length = (middle - start).length + (tip - middle).length
+        distance = length * (0.55 if joint == "Elbow" else 0.75)
+        poles[end] = joint, side, middle + bend.normalized() * distance
 
     selected = list(bpy.context.selected_objects)
     active = bpy.context.view_layer.objects.active
@@ -146,20 +150,18 @@ def create_operator_ik(objects):
 
             ik = constraint(bone, "IK", "R6 experimental IK")
             ik.target = target
-            ik.chain_count = 2 if end.endswith(("_LeftFoot", "_RightFoot")) else 3
+            # With use_tail disabled, solve only the 2 bones above the hand or foot
+            ik.chain_count = 2
             ik.use_tail = ik.use_stretch = ik.use_rotation = False
 
         bpy.context.view_layer.update()
 
-        for side in ("Left", "Right"):
-            bones = [
-                arm.pose.bones[find(side + p).name]
-                for p in ("UpLeg", "Leg", "Foot")
-            ]
-            foot = bones[2]
-            ik = foot.constraints["R6 experimental IK"]
+        for upper, lower, end in chains:
+            bones = [arm.pose.bones[name] for name in (upper, lower, end)]
+            joint, side, position = poles[end]
+            ik = bones[2].constraints["R6 experimental IK"]
             reference = [b.matrix.copy() for b in bones]
-            ik.pole_target = empty("R6_KneePole_" + side + "_" + arm.name, poles[side], "SPHERE")
+            ik.pole_target = empty(f"R6_{joint}Pole_{side}_{arm.name}", position, "SPHERE")
 
             def score(angle):
                 ik.pole_angle = (angle + math.pi) % (2 * math.pi) - math.pi
@@ -171,14 +173,22 @@ def create_operator_ik(objects):
                     for c in range(4)
                 )
 
-            step = 2 * math.pi / 72
-            best = min((-math.pi + i * step for i in range(72)), key=score)
-            for _ in range(4):
-                best = min((best + step * i / 10 for i in range(-10, 11)), key=score)
-                step /= 10
+            # Try the imported bend plane before searching for a roll correction
+            best = 0.0
+            if score(best) > 1e-10:
+                step = 2 * math.pi / 72
+                best = min((-math.pi + i * step for i in range(72)), key=score)
+                for _ in range(4):
+                    best = min((best + step * i / 10 for i in range(-10, 11)), key=score)
+                    step /= 10
 
-            if score(best) > 0.0001:
-                raise RuntimeError("Knee calibration failed: " + side)
+                if score(best) > 0.0001:
+                    raise RuntimeError(f"{joint} calibration failed: {side}")
+
+            if joint == "Elbow":
+                continue
+
+            foot = bones[2]
 
             old_pose = foot.matrix.copy()
             target = ik.target
