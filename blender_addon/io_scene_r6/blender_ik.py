@@ -776,6 +776,75 @@ def connect_operator_head(body, objects, *, allow_no_head=False):
     body["r6_head_connected"] = True
     return by_id.get("07C159A2")
 
+def _add_neck_follow(body, head, control, heads, created):
+    """Share head translation and twist with compatible neck weights"""
+    spine = head.parent
+    if spine.bone.get("siegeBoneId") != "1630ABF4":
+        return
+
+    primary = None
+    for rig in (body, *heads):
+        for neck in rig.pose.bones:
+            if neck.bone.get("siegeBoneId") not in {"D27C95DF", "8023796D"}:
+                continue
+            if neck.children:
+                continue
+
+            if neck.parent:
+                if neck.parent.bone.get("siegeBoneId") != "1630ABF4" or neck.constraints:
+                    continue
+
+                if rig != body:
+                    # Preserve the pivot of separately fitted neck geometry
+                    if primary is not None:
+                        copy = neck.constraints.new("COPY_ROTATION")
+                        created.append((neck, copy))
+                        copy.name = "R6 neck follow"
+                        copy.target = body
+                        copy.subtarget = primary.name
+                        copy.target_space = "LOCAL_OWNER_ORIENT"
+                        copy.owner_space = "LOCAL"
+                    continue
+            else:
+                # Avoid applying movement twice to exisiting neck attachments
+                link = neck.constraints.get("R6 neck follow")
+                if not link or link.target != body or link.subtarget != spine.name:
+                    continue
+
+            axis = "Y" if neck.parent else "X"
+            start = rig.matrix_world @ neck.head
+            direction = control.matrix_world.translation - start
+            local_axis = neck.y_axis if neck.parent else neck.x_axis
+            forward = rig.matrix_world.to_3x3() @ local_axis
+
+            if forward.normalized().dot(direction.normalized()) < 0.999999:
+                continue
+
+            aim = neck.constraints.new("DAMPED_TRACK")
+            created.append((neck, aim))
+            aim.name = "R6 neck bend"
+            aim.target = control
+            aim.track_axis = "TRACK_" + axis
+            aim.influence = 0.55
+
+            twist = neck.constraints.new("TRANSFORM")
+            created.append((neck, twist))
+            twist.name = "R6 neck twist"
+            twist.target = body
+            twist.subtarget = head.name
+            twist.target_space = "LOCAL_OWNER_ORIENT"
+            twist.owner_space = "LOCAL"
+            twist.map_from = twist.map_to = "ROTATION"
+            twist.from_rotation_mode = "SWING_TWIST_" + axis
+            twist.mix_mode_rot = "AFTER"
+
+            for limit, angle in (("min", -math.pi), ("max", math.pi)):
+                setattr(twist, f"from_{limit}_{axis.lower()}_rot", angle)
+                setattr(twist, f"to_{limit}_{axis.lower()}_rot", angle * 0.6)
+
+            if rig == body:
+                primary = neck
+
 def create_head_control(body, head_name, objects):
     """Add an object-mode head control and shorten head display bones"""
     head = body.pose.bones.get(head_name)
@@ -809,6 +878,7 @@ def create_head_control(body, head_name, objects):
     control = None
     rotation = None
     editing = None
+    neck_constraints = []
 
     try:
         control = bpy.data.objects.new("R6_HeadControl_" + body.name, None)
@@ -817,7 +887,10 @@ def create_head_control(body, head_name, objects):
         control.empty_display_size = 0.12
         control.show_in_front = True
         control.lock_scale = (True, True, True)
-        control.matrix_world = body.matrix_world @ old_pose
+        location, orientation, scale = (body.matrix_world @ old_pose).decompose()
+        control.delta_location = location
+        control.delta_rotation_euler = orientation.to_euler(control.rotation_mode)
+        control.scale = scale
 
         follow = control.constraints.new("CHILD_OF")
         follow.name = "Follow upper body"
@@ -859,9 +932,14 @@ def create_head_control(body, head_name, objects):
             arm.select_set(False)
             arm.data.display_type = "STICK"
             arm.show_in_front = False
+        _add_neck_follow(body, head, control, heads, neck_constraints)
+        bpy.context.view_layer.update()
     except Exception:
         if editing is not None and editing.mode != "OBJECT":
             bpy.ops.object.mode_set(mode="OBJECT")
+
+        for neck, item in reversed(neck_constraints):
+            neck.constraints.remove(item)
 
         if rotation is not None:
             body.pose.bones[head_name].constraints.remove(rotation)
