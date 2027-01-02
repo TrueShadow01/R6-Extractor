@@ -158,6 +158,8 @@ On supported rigs, use the controls in Blender's Object Mode:
 - Reset hand and foot rotations to their original orientation with **Alt + R**
 - Move knee spheres to steer knee bending
 - Move the `R6_ElbowPole_Left_…` and `R6_ElbowPole_Right_…` spheres with **G** to steer elbow bending while keeping the hands on their targets
+- Move the `R6_Shoulder_Left_…` and `R6_Shoulder_Right_…` axis controls with **G** to adjust shoulder elevation and forward or backward movement
+- Reset shoulder controls to their original position with **Alt + G**
 - Move or rotate the larger `R6_HeadControl_…` sphere with **G** or **R**. Use small head translations. The neck does not bend automatically toward the control
 
 Supported head rigs also receive shorter bone displays. Head connection or control creation can fail independently of body IK. 

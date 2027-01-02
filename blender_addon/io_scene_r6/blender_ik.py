@@ -205,6 +205,45 @@ def create_operator_ik(objects):
             )
             if error > 0.0001:
                 raise RuntimeError(f"{part.capitalize()} rotation changed the pose: {side}")
+
+            if joint != "Elbow":
+                continue
+
+            arm_bone = bones[0]
+            shoulder = arm_bone.parent
+
+            if (shoulder is None or not shoulder.name.endswith(f"_{side}Shoulder") or shoulder.parent is None or shoulder.constraints):
+                continue
+
+            # Aim along the imported collarbone, even if its tail stops short
+            length = (arm_bone.head - shoulder.head).length
+            if length < 0.001:
+                continue
+
+            initial = arm_bone.head.copy()
+            anchor = arm.matrix_world @ (shoulder.head + shoulder.y_axis.normalized() * length)
+            control = empty(
+                f"R6_Shoulder_{side}_{arm.name}",
+                (0, 0, 0),
+                "PLAIN_AXES"
+            )
+            control.parent = arm
+            control.parent_type = "BONE"
+            control.parent_bone = shoulder.parent.name
+            control.lock_rotation = control.lock_scale = (True, True, True)
+            bpy.context.view_layer.update()
+
+            # Store the neutral position in chest space so Alt+G resets it
+            control.delta_location = control.matrix_world.inverted() @ anchor
+
+            tracking = constraint(shoulder, "DAMPED_TRACK", "R6 shoulder aim")
+            tracking.target = control
+            tracking.track_axis = "TRACK_Y"
+            bpy.context.view_layer.update()
+
+            if (arm_bone.head - initial).length > 0.0001:
+                raise RuntimeError(f"Shoulder control changed the pose: {side}")
+
     except Exception:
         if arm.mode != "OBJECT":
             bpy.ops.object.mode_set(mode="OBJECT")
